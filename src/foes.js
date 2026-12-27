@@ -4,7 +4,7 @@ import { clamp } from './util.js';
 export const BIT = { barrel: 1, crown: 2, shield: 4, horn: 8, helmet: 16, spikes: 32, pack: 64, flame: 128, dome: 256, shards: 512, drill: 1024, hammer: 2048, pogo: 4096, broom: 8192, staff: 16384, rope: 32768, ghost: 65536 };
 export const KINDS = {
   gnome: { name: 'Gnome', hat: 0xd8232a, mass: 1, speed: 2.9, scale: 1, pts: 10, dmg: 1, cost: 1, text: 'No special traits.' },
-  runner: { name: 'Runner', hat: 0xf4b400, mass: 0.7, speed: 4.5, scale: 0.88, pts: 15, dmg: 1, cost: 1.3, nimble: true, res: { wind: 1.7 }, by: { trap: 0 }, text: 'Fast. Jumps over traps.' },
+  runner: { name: 'Runner', hat: 0xf4b400, mass: 0.7, speed: 4.5, scale: 0.88, pts: 15, dmg: 1, cost: 1.3, nimble: true, short: true, res: { wind: 1.7 }, by: { trap: 0 }, text: 'Fast. Jumps over traps and takes the shortest road.' },
   powder: { name: 'Powder gnome', hat: 0x26262b, mass: 1.2, speed: 2.6, scale: 1.05, pts: 20, dmg: 1, cost: 1.4, bits: BIT.barrel, boom: true, res: { fire: 2 }, text: 'Explodes when it topples or burns.' },
   shield: { name: 'Guard', hat: 0x2f6fb0, mass: 1.25, speed: 2.6, scale: 1.06, pts: 20, dmg: 1, cost: 1.7, block: 1, res: { magnet: 1.6 }, text: 'Its shield absorbs the first push. Wind passes it, Magnet strips it.' },
   balloon: { name: 'Balloonist', hat: 0xf0567a, mass: 0.8, speed: 2.8, scale: 0.95, pts: 30, dmg: 1, cost: 2, balloon: 1, res: { wind: 1.4, blast: 1.5 }, text: 'Floats back to the road once. Blast pops the balloon.' },

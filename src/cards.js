@@ -37,22 +37,22 @@ const T = 'tower', R = 'trap', S = 'spell', K = 'trick';
 export const CARDS = {
   /* Towers */
   glove: { name: 'Boxing glove', type: T, f: ['impact'], cost: 1, rar: 0, text: 'Punches a gnome across the road every {2.6|1.9} s.' },
-  fan: { name: 'Fan', type: T, f: ['wind'], cost: 1, rar: 0, text: '*Wind* blows across the road{| 40% harder}.' },
+  fan: { name: 'Fan', type: T, f: ['wind'], cost: 1, rar: 0, text: '*Wind* blows across the road{| 10% harder}. Weaker on crowds.' },
   frost: { name: 'Froster', type: T, f: ['frost'], cost: 1, rar: 0, text: '*Chill*s gnomes on {a|a wide} stretch of road.' },
   pump: { name: 'Tar pump', type: T, f: ['tar'], cost: 1, rar: 0, text: 'Covers {a|a wide} stretch of road in *Tar*.' },
   spinner: { name: 'Sweeper', type: T, f: ['impact'], cost: 2, rar: 1, text: 'A rotating arm sweeps the road{| faster}.' },
   cannon: { name: 'Cannon', type: T, f: ['impact'], cost: 2, rar: 1, text: 'Fires {iron|heavy iron} balls at the gnome in front.' },
-  magnet: { name: 'Magnet', type: T, f: ['magnet'], cost: 2, rar: 1, text: '*Magnet* pulls gnomes to its edge{| 40% harder}.' },
+  magnet: { name: 'Magnet', type: T, f: ['magnet'], cost: 2, rar: 1, text: '*Magnet* pulls gnomes to its edge{| 10% harder}. Weaker on crowds.' },
   sign: { name: 'Signpost', type: T, cost: 1, rar: 1, text: 'Draw {1|2} more each wave.' },
   wheel: { name: 'Windmill', type: T, cost: 2, up: { cost: 1 }, rar: 2, text: '1 more energy each wave.' },
-  wrecker: { name: 'Wrecking ball', type: T, f: ['impact'], cost: 3, up: { cost: 2 }, rar: 2, text: 'A heavy ball swings across the road.' },
-  hose: { name: 'Fire hose', type: T, f: ['water'], cost: 1, rar: 0, text: 'A jet of *Water* across the road{|, 40% harder}.' },
+  wrecker: { name: 'Wrecking ball', type: T, f: ['impact'], cost: 3, up: { cost: 2 }, rar: 2, text: 'A heavy ball swings across the road{|, faster}.' },
+  hose: { name: 'Fire hose', type: T, f: ['water'], cost: 1, rar: 0, text: 'A jet of *Water* across the road{|, 10% harder}. Weaker on crowds.' },
   torch: { name: 'Flamethrower', type: T, f: ['fire'], cost: 1, rar: 0, text: 'Sets gnomes in front of it on *Fire* for {2.5|4} s.' },
   hammer: { name: 'Pile driver', type: T, f: ['launch'], cost: 2, rar: 0, text: '*Launch*es gnomes in front of it every {3.4|2.6} s.' },
   hive: { name: 'Beehive', type: T, cost: 1, rar: 1, text: 'Makes a gnome *Dizzy* for {2|3} s, every 3 s. Not the same gnome twice in 8 s.' },
-  tesla: { name: 'Tesla coil', type: T, f: ['spark'], cost: 2, rar: 1, text: '*Spark* every 2.4 s. Jumps {3|5} times.' },
-  harpoon: { name: 'Harpoon', type: T, f: ['impact'], cost: 2, rar: 1, text: 'Pulls the gnome in front off the road every {3.6|2.8} s. Long reach.' },
-  catapult: { name: 'Catapult', type: T, f: ['blast'], cost: 2, rar: 1, text: 'Throws a *Blast* at the biggest crowd anywhere, every {5|4} s.' },
+  tesla: { name: 'Tesla coil', type: T, f: ['spark'], cost: 2, rar: 1, text: '*Spark* every {2|1.7} s. Jumps {3|5} times.' },
+  harpoon: { name: 'Harpoon', type: T, f: ['impact'], cost: 2, rar: 1, text: 'Pulls the gnome in front off the road every {2.8|2.2} s. Long reach.' },
+  catapult: { name: 'Catapult', type: T, f: ['blast'], cost: 2, rar: 1, text: 'Throws a *Blast* at the biggest crowd anywhere, every {6|5} s.' },
   metro: { name: 'Metronome', type: T, cost: 2, up: { cost: 1 }, rar: 2, text: 'Towers near it work 40% faster.' },
   /* Traps */
   banana: { name: 'Banana peel', type: R, f: ['impact'], cost: 0, rar: 0, aim: 'spot', len: 0.9, text: 'Topples {2|4} gnomes and makes them *Dizzy*.' },
@@ -60,7 +60,7 @@ export const CARDS = {
   ice: { name: 'Black ice', type: R, f: ['frost'], cost: 1, rar: 0, aim: 'circle', len: 3.4, text: '*Chill*s gnomes on it, this wave.', up: { kw: ['Quick'] } },
   tar: { name: 'Tar patch', type: R, f: ['tar'], cost: 0, rar: 0, aim: 'circle', len: 3.2, text: 'Covers gnomes in *Tar*, this wave.', up: { kw: ['Quick'] } },
   spring: { name: 'Trampoline', type: R, f: ['launch'], cost: 1, rar: 0, aim: 'side', len: 2.4, text: '*Launch*es {4|7} gnomes off one side.' },
-  wall: { name: 'Barricade', type: R, cost: 1, rar: 1, aim: 'wall', len: 0.6, text: 'Holds the crowd for {4|6} s after they reach it.' },
+  wall: { name: 'Barricade', type: R, cost: 1, rar: 1, aim: 'wall', len: 0.6, text: 'Holds the crowd for {4|6} s after they reach it. If there is another road, gnomes take that for one wave.' },
   domino: { name: 'Dominoes', type: R, f: ['impact'], cost: 1, rar: 1, aim: 'up', len: 7.5, text: '{6|8} slabs topple onto the first gnomes to arrive.' },
   door: { name: 'Trapdoor', type: R, f: ['drop'], cost: 2, rar: 1, aim: 'spot', len: 1, text: 'Drops {3|5} gnomes through the road.' },
   puddle: { name: 'Puddle', type: R, f: ['water'], cost: 0, rar: 0, aim: 'circle', len: 3.2, text: 'Makes gnomes *Wet*, this wave.', up: { kw: ['Quick'] } },
@@ -106,7 +106,7 @@ export const CARDS = {
 // Which cards a keyword can be engraved on.
 export const canEngrave = (c, k) => !has(c, k) && CARDS[c.id].rar > -2 && (k === 'Combo' || k === 'Echo' ? CARDS[c.id].type === 'spell' : k !== 'Thrifty' || baseCost(c) > 0);
 export const PRICE = { card: [28, 42, 65], trinket: 85, upgrade: 35, remove: 35, engrave: 45, lives: 30 };
-export const POWER = [1, 1.4, 1.85];
+export const POWER = [1, 1.4, 1.85], JET = [1, 1.1, 1.2]; // strength per tower level; JET is for steady pushes
 
 export const KITS = {
   brawler: { name: 'Brawler', text: 'Every third spell in a wave gives 1 energy.', deck: ['shove', 'shove', 'shove', 'shove', 'poke', 'poke', 'cracker', 'glove', 'wall'], art: 'glove' },

@@ -5,7 +5,7 @@ Deckbuilder and physics tower defence. Campaign of 120 levels in 10 biomes, rand
 Static files, no build step. Run with `npx serve .` and open the printed address.
 
 - `src/gfx.js` renderer and post effects (volumetric clouds, ambient occlusion, depth of field, bloom, lens effects)
-- `src/world.js` map generator, `src/models.js` procedural models, `src/fx.js` particles and aim overlay
+- `src/world.js` map generator: single roads (`MAPS`) and networks (`NETS`) with forks, crossings, bridges and several burrows, `src/models.js` procedural models, `src/fx.js` particles and aim overlay
 - `src/sim.js` physics, gnomes, statuses, towers, traps, spells
 - `src/cards.js` cards, keywords, kits, trinkets, road conditions, daily gimmicks, prices
 - `src/foes.js` gnome types, bosses, strengths and weaknesses per force, wave generator, levels per run
@@ -20,6 +20,10 @@ Static files, no build step. Run with `npx serve .` and open the printed address
 Tower looks: `src/tiers.js` dresses each tower for levels 2 and 3 and merges its parts. `D.looks(['fan', 'glove'])` from `src/dev.js` shows them side by side.
 
 Bounces: a gnome pushed by a spell starts a flight (`fly` in `sim.js`). Each tower, trap or gnome it hits scores at once and raises the multiplier on its fall, up to ×5. `#aim` steers spell pushes that would just miss a tower.
+
+Roads: a network is a list of junctions and the roads between them. Each way from a burrow to the house is a route; a gnome stores its route (`g.r`) and the distance along it (`g.s`), and moves to another route when it is knocked onto another road. `from` is the campaign level where a network first appears, `k` its gnome count multiplier. `D.level({ road: { map: 'braid' } })` opens one.
+
+Turning towers: dragging a tower sets `t.aim` (`AIMED` in `sim.js` lists the towers that can turn). `aimable` limits it to directions that reach a road.
 
 Links: `#beat-<seed>-<score>` opens the same run with a score to beat, `#day-<date>-<score>` a daily.
 

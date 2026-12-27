@@ -3,7 +3,7 @@ import { BIOMES, HAZARDS } from './biomes.js';
 import { KINDS, makeWave, versus } from './foes.js';
 import { CARDS, KITS, TRINKETS, ROADS, mk, baseCost } from './cards.js';
 import { clamp, hash, rng, shuffle, store } from './util.js';
-import { roadShape } from './world.js';
+import { roadShape, NETS } from './world.js';
 
 export const PER = 12, LIVES = 10, DECK_MIN = 10, DECK_MAX = 16, UP_PRICE = [180, 280, 420], COINS = { clear: 30, star: 15 };
 export const STARTER = ['shove', 'poke', 'glove', 'fan', 'cracker', 'banana', 'wall', 'spring'];
@@ -29,27 +29,29 @@ export const GOALS = {
   bounce: { text: n => `Make ${n} bounces: knock gnomes into towers, traps or each other with spells`, ok: (g, n) => (g.bounces || 0) >= n },
 };
 // Levels that tested harder than their neighbours.
-const EASE = { 35: 0.3, 77: 0.7, 78: 0.8, 80: 0.3, 89: 0.9, 96: 1.1, 102: 0.5, 110: 0.5, 111: 0.7, 117: 0.5 };
+const EASE = { 35: 0.3, 53: 0.6, 61: 0.6, 77: 0.7, 78: 0.8, 80: 0.3, 88: 0.5, 89: 1.2, 96: 1.1, 102: 0.9, 108: 0.6, 110: 1, 111: 0.7, 114: 0.6, 117: 0.5 };
 function build() {
-  const out = [], known = [], trk = TRK.slice(); let shape = '';
+  const out = [], known = [], trk = TRK.slice(), past = []; let shape = '';
   BIOMES.forEach((B, b) => {
     const cards = CARDROWS[b].slice(), own = []; let kit = KITROW[b];
     for (let i = 0; i < PER; i++) {
       const n = b * PER + i, r = rng(hash('camp' + n)), last = i === PER - 1, mid = i === 5 && B.mini, intro = B.foes.find(f => f[0] === i)?.[1]; if (intro) { own.push(intro); known.push(intro); }
       let seed = hash('road' + n); while (roadShape(seed).name === shape) seed = hash('road' + seed); shape = roadShape(seed).name;
+      // Road: each network appears at its first level, after that a mix without repeats close together. Boss levels always get a network.
+      const q = rng(hash('net' + n)), open = Object.keys(NETS).filter(k => NETS[k].from <= n && !past.slice(-Math.min(6, Math.floor(out.length / 4))).includes(k)), map = Object.keys(NETS).find(k => NETS[k].from === n) || (open.length && (last || q() < (n < 12 ? 0.35 : 0.7)) ? open[Math.floor(q() * open.length)] : null); past.push(map);
       // Gnomes: the newest one, one from this biome, then older ones.
       const foes = [], add = k => k && !foes.includes(k) && foes.push(k), old = shuffle(known.slice(), r); add(intro); if (!intro && own.length) add(own[Math.floor(r() * own.length)]); const want = !known.length ? 0 : b ? (n % 3 === 0 && b > 2 ? 4 : 3) : i > 6 ? 2 : 1; while (foes.length < want && old.length) add(old.pop());
       const cond = b && !intro && !last && !mid && r() < 0.62 ? (q => (i ? q : 'quiet'))(COND[Math.floor(r() * COND.length)]) : 'quiet', haz = B.haz === 'any' ? Object.keys(HAZARDS)[Math.floor(r() * 5)] : B.haz && (i > 0 || b > 4) ? B.haz : null;
       const waves = last ? 7 : mid ? 6 : 5, tier = 0.05 + 4.3 * (n / 119) ** 0.82 + (i / PER) * 0.45 - 0.2 - (i === 0 && b ? 0.25 : 0) - (B.ease || 0) - (EASE[n] || 0);
       const g4 = (i + b) % 4, gt = g4 === 3 && i > 3 && i < 8 ? 'bounce' : ['clean', 'chain', 'towers', 'spells'][g4], goal = { t: gt, n: gt === 'bounce' ? 3 + Math.floor(b / 3) : gt === 'chain' ? 4 + b + (last ? 1 : 0) : gt === 'towers' ? (waves > 5 ? 4 : 3) + (b > 4 ? 1 : 0) : gt === 'spells' ? waves : 0 };
       const reward = last ? { trinket: trk.shift() } : i === 5 ? (kit ? { kit } : { trinket: trk.shift() }) : [0, 1, 3, 4, 7, 9].includes(i) && cards.length ? { card: cards.shift() } : i === 8 && b >= 8 && trk.length ? { trinket: trk.shift() } : { coins: 60 + b * 10 };
-      out.push({ n, b, i, seed, waves, tier, cond, haz, foes, boss: last ? B.boss : mid || null, goal, reward, intro });
+      out.push({ n, b, i, seed, map, waves, tier, cond, haz, foes, boss: last ? B.boss : mid || null, goal, reward, intro });
     }
   });
   return out;
 }
 export const LEVELS = build();
-export const waveOf = (l, w) => (w < l.waves ? makeWave(l.tier, w, l.waves, l.foes, l.boss, rng(hash(`${l.seed}|wave|0|${w}`)), (ROADS[l.cond].count || 1) * (1 - help(l.n))) : null);
+export const waveOf = (l, w) => (w < l.waves ? makeWave(l.tier, w, l.waves, l.foes, l.boss, rng(hash(`${l.seed}|wave|0|${w}`)), (ROADS[l.cond].count || 1) * (NETS[l.map]?.k || 1) * (1 - help(l.n))) : null);
 export const allWaves = l => Array.from({ length: l.waves }, (_, w) => waveOf(l, w)).flat();
 
 /* ---------- Progress ---------- */
