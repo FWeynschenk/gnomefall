@@ -20,4 +20,4 @@ Links: `#beat-<seed>-<score>` opens the same run with a score to beat, `#day-<da
 
 Libraries in `vendor/`: three.js r180 (MIT), Rapier 0.19.3 (Apache-2.0).
 
-Live at https://flwe.nl/gnomefall/. To update it, copy everything except `src/dev.js` and `README.md` to `Fweynschenk.github.io/astro/public/gnomefall/`, run `npm run build` in `Fweynschenk.github.io/astro`, then commit and push.
+Live at https://flwe.nl/gnomefall/. Every push to `main` publishes it (`.github/workflows/publish.yml`), without `README.md` and `src/dev.js`.
