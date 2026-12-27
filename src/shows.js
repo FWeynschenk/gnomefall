@@ -1,4 +1,4 @@
-// Spells that play on the campaign map, at the level that unlocked them. Pictures only: no physics engine, no cards.
+// Spells that play on the campaign map, at the level that unlocks them. Pictures only: no physics engine, no cards.
 // Each show gets a stage and returns step(t, h), which runs until it returns false.
 // Stage: x, z, add(object), air(see-through object), snd(name), toss(radius, speed, up), blow(radius, vx, vz), near(radius), send(gnome, vx, vy, vz, gravity).
 import { build } from './models.js';

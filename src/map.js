@@ -40,18 +40,20 @@ export class CampMap {
     return best;
   }
   bare = (x, z, r, tower = false) => this.sites.some(o => (o.tower || !tower) && (o.x - x) ** 2 + (o.z - z) ** 2 < r * r);
-  // Puts up the towers unlocked so far. show: new ones wait for celebrate().
+  // Every tower stands on the map from the start: level 1 look before its level is beaten, level 2 after.
+  // show: towers and spells won since the last visit get their moment in celebrate().
   unlock(top, show = false) {
-    this.top = top; for (const o of this.sites) { if (!o.tower) continue; const on = o.l < top; if (!on && o.m) { o.m.group.removeFromParent(); o.m = null; } if (!on || o.m) continue; const m = o.m = tower(o.id, 2); m.group.position.set(o.x, 0.1, o.z); m.group.rotation.y = o.yaw; m.group.scale.setScalar(show ? 0.001 : SIZE[o.id] || 0.95); o.born = show ? -1 : 9; this.group.add(m.group); }
+    this.top = top; for (const o of this.sites) { const lv = o.l < top ? 2 : 1; if (o.lv === lv) continue; const won = show && o.lv === 1; o.lv = lv; if (won) o.won = true; if (!o.tower) { if (won) o.next = undefined; } else if (!won) this.#build(o); }
   }
-  // Starts the entrance of towers that are waiting for it. Returns how many.
-  celebrate() { let n = 0; for (const o of this.sites) if (o.m && o.born < 0) { n++; o.born = 0; const c = new THREE.Color(ACCENT[o.id]); this.fx.burst(34, { x: o.x, y: 0.8, z: o.z }, (x, y, z) => ({ vx: x * 4, vy: Math.abs(y) * 7 + 2, vz: z * 4, size: 0.08 + Math.abs(x) * 0.12, life: 0.6 + Math.abs(z) * 0.7, color: [c.r * 5 + 0.4, c.g * 5 + 0.4, c.b * 5 + 0.4], type: GLOW, add: 1, g: 8 })); this.fx.ring({ x: o.x, y: 0.1, z: o.z }, 3, ACCENT[o.id], 0.7, 2); } return n; }
-  // Spell shows: the first time a spell's level comes into view, and again every 15 to 26 s while it is.
+  #build(o) { o.m?.group.removeFromParent(); const m = o.m = tower(o.id, o.lv); m.group.position.set(o.x, o.lv > 1 ? 0.1 : 0, o.z); m.group.rotation.y = o.yaw; m.group.scale.setScalar(SIZE[o.id] || 0.95); o.born = 9; this.group.add(m.group); }
+  // Upgrades the towers that were just won. Returns how many.
+  celebrate() { let n = 0; for (const o of this.sites) if (o.won) { o.won = false; if (!o.tower) continue; n++; this.#build(o); o.born = 0; const c = new THREE.Color(ACCENT[o.id]); this.fx.burst(34, { x: o.x, y: 0.8, z: o.z }, (x, y, z) => ({ vx: x * 4, vy: Math.abs(y) * 7 + 2, vz: z * 4, size: 0.08 + Math.abs(x) * 0.12, life: 0.6 + Math.abs(z) * 0.7, color: [c.r * 5 + 0.4, c.g * 5 + 0.4, c.b * 5 + 0.4], type: GLOW, add: 1, g: 8 })); this.fx.ring({ x: o.x, y: 0.1, z: o.z }, 3, ACCENT[o.id], 0.7, 2); } return n; }
+  // Spell shows, also for levels still ahead: the first time the spell comes into view, and again every 15 to 26 s while it is.
   #shows(dt, on) {
     this.gate = (this.gate || 0) - dt;
     for (const o of this.stages) {
       if (o.run) { o.t += dt; if (!o.run(o.t, dt)) this.#stop(o); continue; }
-      if (!on || o.l >= this.top || this.calm.matches || Math.abs(o.z - this.z) > 7.5 || Math.abs(this.v) > 14 || this.gate > 0 || (o.next !== undefined && this.t < o.next)) continue;
+      if (!on || this.calm.matches || Math.abs(o.z - this.z) > 7.5 || Math.abs(this.v) > 14 || this.gate > 0 || (o.next !== undefined && this.t < o.next)) continue;
       const first = o.next === undefined; this.gate = 1.6; o.next = this.t + pause(); o.t = 0; o.g = new THREE.Group(); o.g.position.set(o.x, 0, o.z); this.group.add(o.g);
       const near = r => this.crew.filter(g => !g.boss && g.cx !== undefined && !(g.fly?.s) && Math.hypot(g.cx - o.x, g.cz - o.z) < r), send = (g, vx, vy, vz, gr = 15) => { const a = Math.random() * TAU; g.fly = { x: g.cx, y: g.cy, z: g.cz, vx, vy, vz, g: gr, a: g.fly?.a || 0, sp: 4 + Math.random() * 6, ax: new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), s: 0, t: 0 }; };
       o.run = SHOWS[o.id]({ x: o.x, z: o.z, fx: this.fx, gfx: this.gfx, near, send, add: m => o.g.add(m), air: m => { this.gfx.fx.add(m); o.air = m; }, snd: n => { if (first) this.sfx?.(n); }, hole: h => { this.hole = h; }, blow: (r, vx, vz) => { for (const g of near(r)) send(g, vx * (0.7 + Math.random() * 0.6), 4, vz); }, toss: (r, J, up = 0.8) => { for (const g of near(r)) { const dx = g.cx - o.x, dz = g.cz - o.z, d = Math.hypot(dx, dz) || 1, k = J * (1 - 0.45 * d / r); send(g, dx / d * k, k * up + 1.5, dz / d * k); } } });
@@ -123,7 +125,7 @@ export class CampMap {
   update(dt, on = false) {
     this.t += dt; if (this.goal !== undefined && this.goal !== null) { this.z = lerp(this.z, this.goal, 1 - Math.exp(-6 * dt)); if (Math.abs(this.z - this.goal) < 0.05) this.goal = null; } else if (!this.held && Math.abs(this.v) > 0.01) { this.move(this.v * dt); this.v *= Math.exp(-3.4 * dt); }
     const f = this.biomeAt(this.z), i = Math.floor(f), k = smooth(0.3, 0.7, f - i); this.gfx.mood(BIOMES[i].mood, BIOMES[Math.min(i + 1, BIOMES.length - 1)].mood, k); this.gfx.aimSun(0, 0, this.z - 2);
-    this.#shows(dt, on); for (const o of this.sites) { if (!o.m) continue; const v = o.m.group.visible = Math.abs(o.z - this.z) < 42; if (!v || o.born < 0) continue; if (o.born < 1) { o.born += dt; const e = Math.min(o.born / 0.7, 1), s = (SIZE[o.id] || 0.95) * Math.max(0.001, 1 + 2.7 * (e - 1) ** 3 + 1.7 * (e - 1) ** 2); o.m.group.scale.setScalar(s); } const t = this.t + o.l; o.m.tick(t); IDLE[o.id]?.(o.m, t); }
+    this.#shows(dt, on); for (const o of this.sites) { if (!o.m) continue; const v = o.m.group.visible = Math.abs(o.z - this.z) < 42; if (!v) continue; if (o.born < 1) { o.born += dt; const e = Math.min(o.born / 0.7, 1), s = (SIZE[o.id] || 0.95) * (1 + 0.35 * Math.sin(e * Math.PI) * (1 - e) - 0.12 * (1 - e)); o.m.group.scale.setScalar(s); } const t = this.t + o.l; o.m.tick(t); IDLE[o.id]?.(o.m, t); }
     gnomeTime.value = this.t; const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), a = this.mesh.at; this.crew.forEach((g, n) => {
       if (Math.abs(g.z - this.z) > 45) return; const s0 = KINDS[g.k].scale * (g.s || 0.95); if (g.hot > 0) g.hot -= dt; if (g.cold > 0) g.cold -= dt; else g.w = (g.w || 0) + dt * (g.hot > 0 ? 4 : 1); const t = g.w * g.v + g.p, x = g.x + Math.cos(t) * g.r, z = g.z + Math.sin(t) * g.r; let yaw = g.r ? -t : Math.sin(this.t * 0.6) * 0.3, s = s0, fl = g.hot > 0 ? 0.7 : 0, lift = 0;
       if (g.fly) { const [ang, flail, k] = this.#fly(g, dt, x, z), f = g.fly; s *= k; fl = flail; if (f) { if (f.s === 2) yaw = g.face; if (ang) { Q.setFromAxisAngle(f.ax, ang).multiply(this.q1.setFromAxisAngle(Y, yaw)); if (f.s) lift = -0.22 * s * Math.sin(ang); } else Q.setFromAxisAngle(Y, yaw); } else Q.setFromAxisAngle(Y, yaw); } else { g.cx = x; g.cy = 0; g.cz = z; Q.setFromAxisAngle(Y, yaw); }
