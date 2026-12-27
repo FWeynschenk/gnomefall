@@ -9,7 +9,7 @@ import { store, clamp } from './util.js';
 
 const { LEVELS, GOALS, PER } = K, $ = id => document.getElementById(id);
 export function campaignUI(api) {
-  const { el, rich, picture, cardEl, setScreen, art, face, gfx, sfx, unlock, click, traitRows } = api; let map = null, sel = 0, nodes = [], back = 'map', tab = 'cards', drag = null, bio = -1;
+  const { el, rich, picture, cardEl, setScreen, art, face, gfx, fx, sfx, unlock, click, traitRows } = api; let map = null, sel = 0, nodes = [], back = 'map', tab = 'cards', drag = null, bio = -1;
   const star = (on, cls = '') => { const t = document.createElement('template'); t.innerHTML = `<svg class="star ${on ? 'on' : ''} ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.800l3.100 6.500 7.100.9-5.200 4.900 1.300 7.100L12 17.800l-6.300 3.400L7 14.100 1.800 9.200l7.100-.9z"/></svg>`; return t.content.firstChild; };
   const stars = n => { const m = K.camp.st[n] || 0; return el('span', 'stars', ...[1, 2, 4].map(b => star(m & b))); };
   const prize = (r, coins = true) => (r.card ? [art[r.card], CARDS[r.card].name, 'Card'] : r.kit ? [art[KITS[r.kit].art], KITS[r.kit].name, 'Kit'] : r.trinket ? [null, TRINKETS[r.trinket].name, 'Trinket'] : coins ? [null, `${r.coins} coins`, 'Coins'] : null);
@@ -28,12 +28,12 @@ export function campaignUI(api) {
     $('mCoins').textContent = camp.coins; $('mStars').textContent = `${K.totalStars()}/${LEVELS.length * 3}`; const cur = Math.min(camp.top, LEVELS.length - 1); $('bPlayNext').textContent = camp.top >= LEVELS.length ? 'All levels done' : `Level ${cur + 1}`; bio = -1;
   }
   function open(focus = null) {
-    api.toMap(); if (!map) { map = new CampMap(gfx); layer(); } map.show(true); paint(); const n = focus ?? Math.min(K.camp.top, LEVELS.length - 1); map.goal = null; map.z = map.nodes[n].z - 2; setScreen('map'); api.snapCamera();
+    api.toMap(); const first = !map; if (first) { map = new CampMap(gfx, fx, LEVELS.filter(l => l.reward.card).map(l => [l.n, l.reward.card, CARDS[l.reward.card].type])); map.sfx = sfx; layer(); } map.unlock(K.camp.top, !first); map.show(true); paint(); const n = focus ?? Math.min(K.camp.top, LEVELS.length - 1); map.goal = null; map.z = map.nodes[n].z - 2; setScreen('map'); api.snapCamera();
   }
   const leave = () => { map?.show(false); };
   const v = new THREE.Vector3();
   function tick(dt) {
-    map.update(dt); const w = innerWidth, h = innerHeight, cam = gfx.cam;
+    const on = api.screen() === 'map'; map.update(dt, on); if (on && map.celebrate()) sfx('star', 1); const w = innerWidth, h = innerHeight, cam = gfx.cam;
     nodes.forEach((b, n) => { const p = map.nodes[n]; if (Math.abs(p.z - map.z) > 40) { if (!b.hidden) b.hidden = true; return; } v.set(p.x, 0.3, p.z).project(cam); const y = (1 - v.y) * h / 2, on = y > -60 && y < h + 60; if (b.hidden === on) b.hidden = !on; if (on) { const k = clamp(map.px * (cam.position.distanceTo(p) > 0 ? map.view_d / cam.position.distanceTo(p) : 1) / 27, 0.62, 1.2); b.style.transform = `translate(${((v.x + 1) * w / 2).toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%) scale(${k.toFixed(3)})`; } });
     const b = clamp(Math.floor((-map.z + 5) / STEP), 0, BIOMES.length - 1); if (b !== bio) { bio = b; const B = BIOMES[b]; $('mName').textContent = B.name; $('mSub').textContent = `Levels ${b * PER + 1}–${(b + 1) * PER}`; $('mBio').textContent = `${K.totalStars(b)}/${PER * 3}`; }
   }

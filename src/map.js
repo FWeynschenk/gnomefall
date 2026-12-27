@@ -3,23 +3,71 @@ import * as THREE from 'three';
 import { BIOMES, Props } from './biomes.js';
 import { bevel, cyl, cottage, gnomeMesh, gnomeTime, mat } from './models.js';
 import { detail, grassMesh } from './world.js';
-import { KINDS } from './foes.js';
+import { KINDS, BIT } from './foes.js';
+import { SHOWS, pause } from './shows.js';
+import { tower, ACCENT } from './tiers.js';
+import { GLOW } from './fx.js';
 import { TAU, clamp, lerp, rng, smooth } from './util.js';
 
 export const PER = 12, STEP = 39, GAP = 2.8, RX = 11, RZ = 17.1;
+// Size of each tower on the map; the ones with a long reach are shrunk.
+const SIZE = { wrecker: 0.42, spinner: 0.44, hammer: 0.6 };
+// Idle motion. t: seconds, m: the model.
+const IDLE = {
+  fan: (m, t) => { m.spin.rotation.z = t * 6; }, wheel: (m, t) => { m.spin.rotation.z = t * 1.2; }, frost: (m, t) => { m.crystal.rotation.y = t * 0.5; }, tesla: (m, t) => { m.top.rotation.y = t * 1.5; }, metro: (m, t) => { m.arm.rotation.z = Math.sin(t * 4) * 0.5; }, pump: (m, t) => { m.handle.rotation.x = Math.sin(t * 3) * 0.3; },
+  spinner: (m, t) => { m.arm.rotation.y = Math.sin(t * 0.8) * 0.7; }, wrecker: (m, t) => { m.arm.rotation.x = Math.sin(t * 1.4) * 0.28; }, cannon: (m, t) => { m.turret.rotation.y = Math.sin(t * 0.6) * 0.7; }, harpoon: (m, t) => { m.turret.rotation.y = Math.sin(t * 0.7 + 1) * 0.7; },
+  hammer: (m, t) => { const k = t % 4; m.arm.rotation.x = k < 0.16 ? k / 0.16 * 1.1 : k < 1.4 ? 1.1 * (1 - (k - 0.16) / 1.24) : 0; }, catapult: (m, t) => { const k = t % 5; m.arm.rotation.x = -0.9 + (k < 0.2 ? k / 0.2 * 1.6 : k < 1.4 ? 1.6 * (1 - (k - 0.2) / 1.2) : 0); }, glove: (m, t) => { const k = t % 3, e = k < 0.12 ? k / 0.12 : Math.max(0, 1 - (k - 0.12) / 0.6); m.hand.position.z = 0.72 + e * 1.1; m.spring.scale.z = 0.12 + e * 1.1; },
+};
 const midZ = b => -(b * STEP + 15.4);
 export const nodeAt = n => { const b = Math.floor(n / PER), i = n - b * PER; return new THREE.Vector3(4.9 * Math.sin(n * 0.93 + 0.4) * (i === PER - 1 ? 0.35 : 1), 0, -(b * STEP + i * GAP)); };
 const wob = (a, s) => 1 + 0.05 * Math.sin(a * 3 + s) + 0.035 * Math.sin(a * 7 + s * 2) + 0.02 * Math.sin(a * 13 + s);
 const rim = (a, s, k = 1) => { const c = Math.cos(a), q = Math.sin(a), w = wob(a, s) * k; return [Math.sign(c) * Math.abs(c) ** 0.72 * RX * w, Math.sign(q) * Math.abs(q) ** 0.72 * RZ * w]; };
 
 export class CampMap {
-  constructor(gfx) {
-    this.gfx = gfx; this.group = new THREE.Group(); gfx.scene.add(this.group); this.nodes = Array.from({ length: BIOMES.length * PER }, (_, n) => nodeAt(n)); this.z = 0; this.v = 0; this.t = 0;
+  // rewards: [level, card id, type] for every level that unlocks a tower or a spell.
+  constructor(gfx, fx, rewards) {
+    this.gfx = gfx; this.fx = fx; this.q1 = new THREE.Quaternion(); this.c1 = new THREE.Color(); this.ice = new THREE.Color(0xa8e8ff); this.group = new THREE.Group(); gfx.scene.add(this.group); this.nodes = Array.from({ length: BIOMES.length * PER }, (_, n) => nodeAt(n)); this.z = 0; this.v = 0; this.t = 0;
     const start = new THREE.Vector3(-5.7, 0, -3), end = this.nodes.at(-1).clone().add(new THREE.Vector3(0, 0, -2)); this.curve = new THREE.CatmullRomCurve3([start, new THREE.Vector3(-3.2, 0, -0.6), ...this.nodes, end], false, 'centripetal'); this.curve.arcLengthDivisions = 2400;
-    const n = Math.round(this.curve.getLength() / 0.5); this.path = this.curve.getSpacedPoints(n); this.#islands(); this.#road(); this.#gnomes();
+    const n = Math.round(this.curve.getLength() / 0.5); this.path = this.curve.getSpacedPoints(n); this.sites = []; this.stages = []; this.hole = null; this.calm = matchMedia('(prefers-reduced-motion: reduce)');
+    for (const [l, id, type] of rewards) if (type === 'tower' || SHOWS[id]) { const o = this.#site(l, id); this.sites.push(o); if (type === 'tower') o.tower = true; else this.stages.push(o); } this.#islands(); this.#road(); this.#gnomes();
   }
   biomeAt = z => clamp((-z - 15.4) / STEP, 0, BIOMES.length - 1);
   far(x, z) { let d = 1e9; for (const p of this.path) { const q = (p.x - x) ** 2 + (p.z - z) ** 2; if (q < d) d = q; } return Math.sqrt(d); }
+  // A free plot beside a level: off the path, on the island and in view on a phone.
+  #site(l, id) {
+    const q = this.nodes[l], cz = midZ(Math.floor(l / PER)); let best = null, s = -1e9;
+    for (const d of [2.3, 2.6, 3, 3.5, 4]) for (let i = 0; i < 32; i++) { const a = i / 32 * TAU, x = q.x + Math.cos(a) * d, z = q.z + Math.sin(a) * d; if (Math.abs(x) > 6.2 || Math.abs(z - cz) > RZ - 2.6 || (l < PER && x < -3.6 && z > -9)) continue; const f = this.far(x, z); let k = Math.min(f, 2.2) * 2 - d * 0.7 - Math.max(0, z - q.z - 0.3) * 0.8 - Math.max(0, Math.abs(x) - 4.9) * 8; if (f < 1.5) k -= (1.5 - f) * 20; for (const o of this.sites) k -= Math.max(0, 2.8 - Math.hypot(o.x - x, o.z - z)) * 20; this.nodes.forEach((p, j) => { if (j !== l && Math.abs(p.z - z) < 4) k -= Math.max(0, 2.2 - Math.hypot(p.x - x, (p.z - z) * 0.8)) * 6; }); if (k > s) { s = k; best = { l, id, x, z, yaw: Math.atan2(q.x - x, 4) }; } }
+    return best;
+  }
+  bare = (x, z, r, tower = false) => this.sites.some(o => (o.tower || !tower) && (o.x - x) ** 2 + (o.z - z) ** 2 < r * r);
+  // Puts up the towers unlocked so far. show: new ones wait for celebrate().
+  unlock(top, show = false) {
+    this.top = top; for (const o of this.sites) { if (!o.tower) continue; const on = o.l < top; if (!on && o.m) { o.m.group.removeFromParent(); o.m = null; } if (!on || o.m) continue; const m = o.m = tower(o.id, 2); m.group.position.set(o.x, 0.1, o.z); m.group.rotation.y = o.yaw; m.group.scale.setScalar(show ? 0.001 : SIZE[o.id] || 0.95); o.born = show ? -1 : 9; this.group.add(m.group); }
+  }
+  // Starts the entrance of towers that are waiting for it. Returns how many.
+  celebrate() { let n = 0; for (const o of this.sites) if (o.m && o.born < 0) { n++; o.born = 0; const c = new THREE.Color(ACCENT[o.id]); this.fx.burst(34, { x: o.x, y: 0.8, z: o.z }, (x, y, z) => ({ vx: x * 4, vy: Math.abs(y) * 7 + 2, vz: z * 4, size: 0.08 + Math.abs(x) * 0.12, life: 0.6 + Math.abs(z) * 0.7, color: [c.r * 5 + 0.4, c.g * 5 + 0.4, c.b * 5 + 0.4], type: GLOW, add: 1, g: 8 })); this.fx.ring({ x: o.x, y: 0.1, z: o.z }, 3, ACCENT[o.id], 0.7, 2); } return n; }
+  // Spell shows: the first time a spell's level comes into view, and again every 15 to 26 s while it is.
+  #shows(dt, on) {
+    this.gate = (this.gate || 0) - dt;
+    for (const o of this.stages) {
+      if (o.run) { o.t += dt; if (!o.run(o.t, dt)) this.#stop(o); continue; }
+      if (!on || o.l >= this.top || this.calm.matches || Math.abs(o.z - this.z) > 7.5 || Math.abs(this.v) > 14 || this.gate > 0 || (o.next !== undefined && this.t < o.next)) continue;
+      const first = o.next === undefined; this.gate = 1.6; o.next = this.t + pause(); o.t = 0; o.g = new THREE.Group(); o.g.position.set(o.x, 0, o.z); this.group.add(o.g);
+      const near = r => this.crew.filter(g => !g.boss && g.cx !== undefined && !(g.fly?.s) && Math.hypot(g.cx - o.x, g.cz - o.z) < r), send = (g, vx, vy, vz, gr = 15) => { const a = Math.random() * TAU; g.fly = { x: g.cx, y: g.cy, z: g.cz, vx, vy, vz, g: gr, a: g.fly?.a || 0, sp: 4 + Math.random() * 6, ax: new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), s: 0, t: 0 }; };
+      o.run = SHOWS[o.id]({ x: o.x, z: o.z, fx: this.fx, gfx: this.gfx, near, send, add: m => o.g.add(m), air: m => { this.gfx.fx.add(m); o.air = m; }, snd: n => { if (first) this.sfx?.(n); }, hole: h => { this.hole = h; }, blow: (r, vx, vz) => { for (const g of near(r)) send(g, vx * (0.7 + Math.random() * 0.6), 4, vz); }, toss: (r, J, up = 0.8) => { for (const g of near(r)) { const dx = g.cx - o.x, dz = g.cz - o.z, d = Math.hypot(dx, dz) || 1, k = J * (1 - 0.45 * d / r); send(g, dx / d * k, k * up + 1.5, dz / d * k); } } });
+    }
+  }
+  #stop(o) { o.run = null; o.g?.removeFromParent(); o.g = null; if (o.air) { o.air.removeFromParent(); o.air.geometry.dispose(); o.air.material.dispose(); o.air = null; } if (o.id === 'hole') this.hole = null; }
+  // Moves a gnome that was thrown: in the air, lying down, walking back. Returns its height, flail and scale.
+  #fly(g, dt, hx, hz) {
+    const f = g.fly; f.t += dt; if (f.s === 0) {
+      f.vy -= f.g * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt; f.a += f.sp * dt; const on = Math.abs(f.x) < 10 && Math.abs(f.z - midZ(clamp(Math.floor((-f.z + 1.5) / STEP), 0, BIOMES.length - 1))) < 16; if (f.y < 0 && f.vy < 0 && f.y > -1.5 && on) { if (f.vy < -5) { f.y = 0; f.vy *= -0.3; f.vx *= 0.45; f.vz *= 0.45; } else { f.s = 1; f.t = 0; f.y = 0; } } else if (f.y < -25) { f.s = 3; f.t = -1.5; }
+      g.cx = f.x; g.cy = f.y; g.cz = f.z; return [f.a, 1, 1];
+    }
+    if (f.s === 1) { if (f.t > 0.9) { f.s = 2; f.t = 0; } g.cx = f.x; g.cy = 0; g.cz = f.z; return [Math.PI / 2, 0.4, 1]; }
+    if (f.s === 2) { const T = Math.max(0.5, Math.hypot(hx - f.x, hz - f.z) / 2.2), k = Math.min(f.t / T, 1); g.cx = lerp(f.x, hx, k); g.cy = 0; g.cz = lerp(f.z, hz, k); g.face = Math.atan2(hx - f.x, hz - f.z); if (k >= 1) g.fly = null; return [Math.max(0, 1 - f.t * 4) * Math.PI / 2, 0, 1]; }
+    g.cx = hx; g.cy = 0; g.cz = hz; if (f.t > 0.5) g.fly = null; return [0, 0, clamp(f.t * 2, 0.001, 1)];
+  }
   #slab(rx, rz, depth, s, round = false) {
     const n = 64, rows = 7, V = [], C = [], I = [], T = [0, 0, 0], TI = [], at = (a, k) => { if (!round) return rim(a, s, k); const w = wob(a, s) * k; return [Math.cos(a) * rx * w, Math.sin(a) * rz * w]; };
     for (let k = 0; k <= rows; k++) for (let i = 0; i <= n; i++) { const a = i / n * TAU, t = k / rows, [x, z] = at(a, (1 - t ** 1.7) * (1 - 0.07 * Math.sin(k * 2.3 + i * 1.3)) + 0.01); V.push(x, -0.15 - t * depth * (0.8 + 0.3 * Math.sin(a * 4 + s)), z); const d = 0.68 - t * 0.28; C.push(d, d * 0.78, d * 0.62); if (!k) { const [u, v] = at(a, 1.015); T.push(u, 0, v, u, -0.35, v); } }
@@ -32,11 +80,11 @@ export class CampMap {
       const r = rng(77 + b * 31), g = new THREE.Group(), cz = midZ(b), { rock = [1, 1, 1], moss: [mossC, k] = [[0.2, 0.31, 0.055], 0.62] } = B; g.position.z = cz;
       const rockM = detail(new THREE.MeshStandardMaterial({ color: new THREE.Color(...rock), vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), { scale: 0.09, bump: 2.4, amount: 0.8, moss: k * 0.6, mossC }), turfM = detail(new THREE.MeshStandardMaterial({ color: B.turf, roughness: 1, side: THREE.DoubleSide }), { scale: 0.09, bump: 1.6, amount: 0.75 });
       const put = (geos, x, y, z, to = g) => geos.forEach((q, i) => { const e = new THREE.Mesh(q, i ? turfM : rockM); e.position.set(x, y, z); e.receiveShadow = true; e.castShadow = !i; to.add(e); }); put(this.#slab(RX, RZ, 12, b * 1.7), 0, 0, 0);
-      const P = new Props(r), spots = []; let tries = 0; const free = (x, z, d) => this.far(x, z + cz) > d && !spots.some(q => Math.hypot(q[0] - x, q[1] - z) < 1.25);
+      const P = new Props(r), spots = []; let tries = 0; const free = (x, z, d) => this.far(x, z + cz) > d && !this.bare(x, z + cz, 2.1) && !spots.some(q => Math.hypot(q[0] - x, q[1] - z) < 1.25);
       while (spots.length < 74 && tries++ < 700) { const a = r() * TAU, [ex, ez] = rim(a, b * 1.7, 0.93 * Math.sqrt(r())); if (!free(ex, ez, 1.75)) continue; spots.push([ex, ez]); P.add(B.props[Math.floor(r() * B.props.length)], ex, 0, ez, 0.85 + r() * 0.5); }
       const boss = this.nodes[b * PER + PER - 1], side = boss.x > 0 ? -1 : 1; this.#castle(P, boss.x + side * 4.6, boss.z - cz - 0.4, B.ui); g.add(...P.bake());
       if (!b) { const c = cottage(); c.scale.setScalar(0.95); c.position.set(-6.4, 0, 9.6); c.rotation.y = 0.5; g.add(c); }
-      const [g0, g1, gS, gL, gH] = B.grass, F = B.flowers, G = [], C = [], col = new THREE.Color(); for (let i = 0; i < 5200 * (B.thin || 1); i++) { const a = r() * TAU, [x, z] = rim(a, b * 1.7, 0.98 * Math.sqrt(r())); if (this.near(x, z + cz) < 0.95) continue; const t = r() * TAU, w = 0.06, h = (0.18 + r() * 0.24) * gH; col.setHSL(g0 + r() * g1, gS, gL + r() * 0.14); if (r() < 0.05) col.setHex(F[Math.floor(r() * F.length)]).multiplyScalar(0.85); G.push(x - Math.cos(t) * w, 0, z - Math.sin(t) * w, x + Math.cos(t) * w, 0, z + Math.sin(t) * w, x + (r() - 0.5) * 0.25, h, z + (r() - 0.5) * 0.25); for (const q of [0.5, 0.5, 1.35]) C.push(col.r * q, col.g * q, col.b * q); }
+      const [g0, g1, gS, gL, gH] = B.grass, F = B.flowers, G = [], C = [], col = new THREE.Color(); for (let i = 0; i < 5200 * (B.thin || 1); i++) { const a = r() * TAU, [x, z] = rim(a, b * 1.7, 0.98 * Math.sqrt(r())); if (this.near(x, z + cz) < 0.95 || this.bare(x, z + cz, 1.05, true)) continue; const t = r() * TAU, w = 0.06, h = (0.18 + r() * 0.24) * gH; col.setHSL(g0 + r() * g1, gS, gL + r() * 0.14); if (r() < 0.05) col.setHex(F[Math.floor(r() * F.length)]).multiplyScalar(0.85); G.push(x - Math.cos(t) * w, 0, z - Math.sin(t) * w, x + Math.cos(t) * w, 0, z + Math.sin(t) * w, x + (r() - 0.5) * 0.25, h, z + (r() - 0.5) * 0.25); for (const q of [0.5, 0.5, 1.35]) C.push(col.r * q, col.g * q, col.b * q); }
       g.add(grassMesh(G, C));
       for (const s of [-1, 1]) for (let i = 0; i < 2; i++) { const R = 2.2 + r() * 2.6, x = s * (17 + r() * 9), y = -3 - r() * 5, z = (i - 0.5) * 17 + (r() - 0.5) * 8, q = new THREE.Group(), S = new Props(r); q.position.set(x, y, z); put(this.#slab(R, R, R * 1.7, r() * 9, true), 0, 0, 0, q); for (let j = 0; j < 3 + R; j++) { const a = r() * TAU, d = Math.sqrt(r()) * R * 0.7; S.add(B.props[j % B.props.length], Math.cos(a) * d, 0, Math.sin(a) * d); } q.add(...S.bake(false)); g.add(q); }
       this.group.add(g);
@@ -58,21 +106,29 @@ export class CampMap {
     for (const m of [S, W, R, D]) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; this.group.add(m); }
   }
   #gnomes() {
-    const r = rng(9), m = this.mesh = gnomeMesh(90), a = m.at, c = new THREE.Color(); this.group.add(m); this.crew = [];
+    const r = rng(9), m = this.mesh = gnomeMesh(170), a = m.at, c = new THREE.Color(); this.group.add(m); this.crew = [];
     BIOMES.forEach((B, b) => {
-      const kinds = [...(B.foes.length ? B.foes.map(f => f[1]) : ['iron', 'wizard', 'ghost', 'stone']), 'gnome', 'gnome']; for (const k of kinds) { let x, z, n = 0; do { const [u, v] = rim(r() * TAU, b * 1.7, 0.75 * Math.sqrt(r())); x = u; z = v + midZ(b); } while (n++ < 60 && (this.near(x, z) < 1.5 || Math.abs(x) > 8)); this.crew.push({ k, x, z, r: 0.35 + r() * 0.3, p: r() * TAU, v: 0.5 + r() * 0.5 }); }
-      const q = this.nodes[b * PER + PER - 1]; this.crew.push({ k: B.boss, x: q.x + (q.x > 0 ? 1 : -1) * 2.7, z: q.z + 0.2, r: 0, p: 0, v: 1, s: 0.72 });
+      const kinds = [...(B.foes.length ? B.foes.map(f => f[1]) : ['iron', 'wizard', 'ghost', 'stone']), 'gnome', 'gnome']; for (const k of kinds) { let x, z, n = 0; do { const [u, v] = rim(r() * TAU, b * 1.7, 0.75 * Math.sqrt(r())); x = u; z = v + midZ(b); } while (n++ < 60 && (this.near(x, z) < 1.5 || Math.abs(x) > 8 || this.bare(x, z, 1.9))); this.crew.push({ k, x, z, r: 0.35 + r() * 0.3, p: r() * TAU, v: 0.5 + r() * 0.5 }); }
+      const q = this.nodes[b * PER + PER - 1]; this.crew.push({ boss: true, k: B.boss, x: q.x + (q.x > 0 ? 1 : -1) * 2.7, z: q.z + 0.2, r: 0, p: 0, v: 1, s: 0.72 });
     });
-    m.count = this.crew.length; this.crew.forEach((g, i) => { m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(g.x, 0.5, g.z)); const K = KINDS[g.k]; a.iB.setXYZW(i, 0, 0, (K.bits || 0) | (K.block ? 4 : 0), 0); c.set(K.hat); a.iHat.setXYZ(i, c.r, c.g, c.b); c.set(K.coat || [0x2b6f8f, 0x4f7f3a, 0x8a5a2c, 0x7a3a5a][i % 4]); a.iCoat.setXYZ(i, c.r, c.g, c.b); });
+    for (const o of this.stages) for (let i = 0; i < 4; i++) this.crew.push({ k: ['gnome', 'gnome', 'runner', 'gnome'][i], x: o.x, z: o.z, r: 0.75 + i * 0.22, p: i * 1.7, v: 0.55 + i * 0.12, s: 0.85 });
+    m.count = this.crew.length; this.crew.forEach((g, i) => { m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(g.x, 0.5, g.z)); const K = KINDS[g.k]; g.bits = (K.bits || 0) | (K.block ? 4 : 0); a.iB.setXYZW(i, 0, 0, g.bits, 0); c.set(K.hat); g.hc = c.clone(); a.iHat.setXYZ(i, c.r, c.g, c.b); c.set(K.coat || [0x2b6f8f, 0x4f7f3a, 0x8a5a2c, 0x7a3a5a][i % 4]); g.cc = c.clone(); a.iCoat.setXYZ(i, c.r, c.g, c.b); });
   }
-  show(on) { this.group.visible = on; if (on) this.v = 0; }
+  show(on) { this.group.visible = on; if (on) this.v = 0; else { for (const o of this.stages) if (o.run) this.#stop(o); for (const g of this.crew) { g.fly = null; g.hot = g.cold = 0; } } }
   // Camera distance and centre. Returns values for the camera rig.
   view(w, h, fov) { const t = Math.tan(fov * Math.PI / 360), need = w < 700 || h > w ? 7.1 : 13.5; const d = clamp(need / (t * w / h), h < 560 ? 30 : 40, 82); this.px = h / (2 * t * d); return { c: new THREE.Vector3(0, 0.5, this.z), d, az: 0, pt: w < 700 || h > w ? 1.02 : 0.92 }; }
   limits = [-1, -(BIOMES.length * STEP - 12)];
   move(dz) { this.z = clamp(this.z + dz, this.limits[1], this.limits[0]); }
-  update(dt) {
+  // on: the map itself is in front, so shows may start.
+  update(dt, on = false) {
     this.t += dt; if (this.goal !== undefined && this.goal !== null) { this.z = lerp(this.z, this.goal, 1 - Math.exp(-6 * dt)); if (Math.abs(this.z - this.goal) < 0.05) this.goal = null; } else if (!this.held && Math.abs(this.v) > 0.01) { this.move(this.v * dt); this.v *= Math.exp(-3.4 * dt); }
     const f = this.biomeAt(this.z), i = Math.floor(f), k = smooth(0.3, 0.7, f - i); this.gfx.mood(BIOMES[i].mood, BIOMES[Math.min(i + 1, BIOMES.length - 1)].mood, k); this.gfx.aimSun(0, 0, this.z - 2);
-    gnomeTime.value = this.t; const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), a = this.mesh.at; this.crew.forEach((g, n) => { if (Math.abs(g.z - this.z) > 45) return; const s = KINDS[g.k].scale * (g.s || 0.95), t = this.t * g.v + g.p, x = g.x + Math.cos(t) * g.r, z = g.z + Math.sin(t) * g.r; this.mesh.setMatrixAt(n, M.compose(P.set(x, 0.56 * s, z), Q.setFromAxisAngle(Y, g.r ? -t : Math.sin(this.t * 0.6) * 0.3), S.setScalar(s))); a.iA.setXYZW(n, g.r ? this.t * 7 + g.p : 0.3 * Math.sin(this.t * 2), 0, 0, 0); }); this.mesh.instanceMatrix.needsUpdate = true; a.iA.needsUpdate = true;
+    this.#shows(dt, on); for (const o of this.sites) { if (!o.m) continue; const v = o.m.group.visible = Math.abs(o.z - this.z) < 42; if (!v || o.born < 0) continue; if (o.born < 1) { o.born += dt; const e = Math.min(o.born / 0.7, 1), s = (SIZE[o.id] || 0.95) * Math.max(0.001, 1 + 2.7 * (e - 1) ** 3 + 1.7 * (e - 1) ** 2); o.m.group.scale.setScalar(s); } const t = this.t + o.l; o.m.tick(t); IDLE[o.id]?.(o.m, t); }
+    gnomeTime.value = this.t; const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), a = this.mesh.at; this.crew.forEach((g, n) => {
+      if (Math.abs(g.z - this.z) > 45) return; const s0 = KINDS[g.k].scale * (g.s || 0.95); if (g.hot > 0) g.hot -= dt; if (g.cold > 0) g.cold -= dt; else g.w = (g.w || 0) + dt * (g.hot > 0 ? 4 : 1); const t = g.w * g.v + g.p, x = g.x + Math.cos(t) * g.r, z = g.z + Math.sin(t) * g.r; let yaw = g.r ? -t : Math.sin(this.t * 0.6) * 0.3, s = s0, fl = g.hot > 0 ? 0.7 : 0, lift = 0;
+      if (g.fly) { const [ang, flail, k] = this.#fly(g, dt, x, z), f = g.fly; s *= k; fl = flail; if (f) { if (f.s === 2) yaw = g.face; if (ang) { Q.setFromAxisAngle(f.ax, ang).multiply(this.q1.setFromAxisAngle(Y, yaw)); if (f.s) lift = -0.22 * s * Math.sin(ang); } else Q.setFromAxisAngle(Y, yaw); } else Q.setFromAxisAngle(Y, yaw); } else { g.cx = x; g.cy = 0; g.cz = z; Q.setFromAxisAngle(Y, yaw); }
+      this.mesh.setMatrixAt(n, M.compose(P.set(g.cx, g.cy + 0.56 * s + lift, g.cz), Q, S.setScalar(s))); a.iA.setXYZW(n, g.r ? g.w * 7 * (g.hot > 0 ? 1.5 : 1) + g.p : 0.3 * Math.sin(this.t * 2), fl, 0, 0);
+      const look = g.cold > 0 ? 2 : g.hot > 0 ? 1 : 0; if (look !== (g.look || 0)) { g.look = look; a.iB.setXYZW(n, 0, 0, g.bits | (look === 1 ? BIT.flame : 0), 0); const C = this.c1; for (const [k, key] of [['iHat', 'hc'], ['iCoat', 'cc']]) { C.copy(g[key]); if (look === 2) C.lerp(this.ice, 0.75); a[k].setXYZ(n, C.r, C.g, C.b); a[k].needsUpdate = true; } a.iB.needsUpdate = true; }
+    }); this.mesh.instanceMatrix.needsUpdate = true; a.iA.needsUpdate = true;
   }
 }

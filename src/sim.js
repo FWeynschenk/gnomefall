@@ -444,7 +444,7 @@ export class Sim {
   }
 }
 const BALD = new THREE.Color(0xe8c49a), COLD = new THREE.Color(0x9fe6fb), PITCH = new THREE.Color(0x100e14), DAMP = new THREE.Color(0x14506e), HOT = new THREE.Color(0xff7a22), C1 = new THREE.Color(), C2 = new THREE.Color(), TOTEM = [0, 0xf4b400, 0x2f6fb0].map(c => new THREE.Color(c));
-function twisterMesh() {
+export function twisterMesh() {
   const g = new THREE.CylinderGeometry(2.7, 0.55, 7, 36, 24, true); g.translate(0, 3.5, 0);
   return new THREE.Mesh(g, new THREE.ShaderMaterial({ ...premult, side: THREE.DoubleSide, uniforms: { time: shared.time, tNoise: shared.tNoise, tDepth: shared.tDepth, res: shared.res, nf: shared.nf, k: { value: 1 } },
     vertexShader: 'uniform float time; varying vec2 vUv; varying float vZ,vF; void main(){ vUv=uv; vec3 p=position; float h=uv.y; p.x+=sin(time*5.+h*5.)*.55*h; p.z+=cos(time*4.+h*4.)*.55*h; vec4 mv=modelViewMatrix*vec4(p,1.); vZ=-mv.z; vF=abs(normalize(normalMatrix*normal).z); gl_Position=projectionMatrix*mv; }',
