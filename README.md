@@ -1,6 +1,6 @@
 # Gnomefall
 
-Deckbuilder and physics tower defence. Draw a hand each wave, place towers and traps, cast spells during the wave. Gnomes have no health: knock them off the road.
+Deckbuilder and physics tower defence. Campaign of 120 levels in 10 biomes, random runs and a daily road. Draw a hand each wave, place towers and traps, cast spells during the wave. Gnomes have no health: knock them off the road.
 
 Static files, no build step. Run with `npx serve .` and open the printed address.
 
@@ -8,10 +8,13 @@ Static files, no build step. Run with `npx serve .` and open the printed address
 - `src/world.js` map generator, `src/models.js` procedural models, `src/fx.js` particles and aim overlay
 - `src/sim.js` physics, gnomes, statuses, towers, traps, spells
 - `src/cards.js` cards, keywords, kits, trinkets, road conditions, daily gimmicks, prices
-- `src/foes.js` gnome types, bosses, wave generator, levels per run (balance lives here)
+- `src/foes.js` gnome types, bosses, strengths and weaknesses per force, wave generator, levels per run
+- `src/campaign.js` campaign levels, difficulty curve, goals, rewards, saved progress, suggested decks
+- `src/biomes.js` biome palettes, scenery and hazards
+- `src/map.js` 3D campaign map, `src/campui.js` map, level, deck and gnome guide screens
 - `src/main.js` run structure, hand, input, camera, screens
 - `src/replay.js` best-moment replay and video export
-- `src/dev.js` console helpers: `const D = await import('/src/dev.js')`, then `D.auto(seed, { kit: 'tinker' })` plays a run and reports the result, `D.level({...})` opens a level
+- `src/dev.js` console helpers: `const D = await import('/src/dev.js')`, then `D.auto(seed, { kit: 'tinker' })` plays a run and reports the result, `D.level({...})` opens a level, `D.camp([0, 1, 2])` plays campaign levels and reports results, `D.progress(n)` sets the campaign as it would be at level n (overwrites saved progress)
 
 Links: `#beat-<seed>-<score>` opens the same run with a score to beat, `#day-<date>-<score>` a daily.
 
