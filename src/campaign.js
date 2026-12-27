@@ -26,6 +26,7 @@ const COND = ['narrow', 'crowd', 'wide', 'vets', 'steep', 'bare', 'guard', 'rust
 export const GOALS = {
   clean: { text: () => 'Lose no lives', ok: g => g.lost === 0 }, chain: { text: n => `Chain of ${n}`, ok: (g, n) => g.best >= n },
   towers: { text: n => `Play at most ${n} towers`, ok: (g, n) => g.built <= n }, spells: { text: n => `Play at most ${n} spells`, ok: (g, n) => g.cast <= n },
+  bounce: { text: n => `Make ${n} bounces: knock gnomes into towers, traps or each other with spells`, ok: (g, n) => (g.bounces || 0) >= n },
 };
 // Levels that tested harder than their neighbours.
 const EASE = { 35: 0.3, 77: 0.7, 78: 0.8, 80: 0.3, 89: 0.9, 96: 1.1, 102: 0.5, 110: 0.5, 111: 0.7, 117: 0.5 };
@@ -40,7 +41,7 @@ function build() {
       const foes = [], add = k => k && !foes.includes(k) && foes.push(k), old = shuffle(known.slice(), r); add(intro); if (!intro && own.length) add(own[Math.floor(r() * own.length)]); const want = !known.length ? 0 : b ? (n % 3 === 0 && b > 2 ? 4 : 3) : i > 6 ? 2 : 1; while (foes.length < want && old.length) add(old.pop());
       const cond = b && !intro && !last && !mid && r() < 0.62 ? (q => (i ? q : 'quiet'))(COND[Math.floor(r() * COND.length)]) : 'quiet', haz = B.haz === 'any' ? Object.keys(HAZARDS)[Math.floor(r() * 5)] : B.haz && (i > 0 || b > 4) ? B.haz : null;
       const waves = last ? 7 : mid ? 6 : 5, tier = 0.05 + 4.3 * (n / 119) ** 0.82 + (i / PER) * 0.45 - 0.2 - (i === 0 && b ? 0.25 : 0) - (B.ease || 0) - (EASE[n] || 0);
-      const gt = ['clean', 'chain', 'towers', 'spells'][(i + b) % 4], goal = { t: gt, n: gt === 'chain' ? 4 + b + (last ? 1 : 0) : gt === 'towers' ? (waves > 5 ? 4 : 3) + (b > 4 ? 1 : 0) : gt === 'spells' ? waves : 0 };
+      const g4 = (i + b) % 4, gt = g4 === 3 && i > 3 && i < 8 ? 'bounce' : ['clean', 'chain', 'towers', 'spells'][g4], goal = { t: gt, n: gt === 'bounce' ? 3 + Math.floor(b / 3) : gt === 'chain' ? 4 + b + (last ? 1 : 0) : gt === 'towers' ? (waves > 5 ? 4 : 3) + (b > 4 ? 1 : 0) : gt === 'spells' ? waves : 0 };
       const reward = last ? { trinket: trk.shift() } : i === 5 ? (kit ? { kit } : { trinket: trk.shift() }) : [0, 1, 3, 4, 7, 9].includes(i) && cards.length ? { card: cards.shift() } : i === 8 && b >= 8 && trk.length ? { trinket: trk.shift() } : { coins: 60 + b * 10 };
       out.push({ n, b, i, seed, waves, tier, cond, haz, foes, boss: last ? B.boss : mid || null, goal, reward, intro });
     }

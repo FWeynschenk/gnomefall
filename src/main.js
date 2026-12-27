@@ -13,6 +13,7 @@ import { CARDS, TYPES, KEYWORDS, ENGRAVE, KITS, TRINKETS, ROADS, GIMMICKS, PRICE
 import { KINDS, BIT, BOSSES, RUN, pickFoes, makeWave, tally, traits, versus, rate } from './foes.js';
 import { audio, sfx, tick, unlock, setSound, suspend } from './audio.js';
 import { rep, repReset, repGrab, repMark, repDraw, repFlush, saveClip, setSaver } from './replay.js';
+import { tower } from './tiers.js';
 import { clamp, damp, lerp, rand, rng, hash, shuffle, store, smooth } from './util.js';
 
 const $ = id => document.getElementById(id), show = (id, on = true) => { $(id).hidden = !on; };
@@ -25,7 +26,7 @@ const HAND = 5, HANDMAX = 9, ENERGY = 3, LIVES = 18;
 
 let gfx, fx, aim, sim, ui, G = null, screen_ = 'title';
 const art = {}, face = {};
-let ts = 1, slowT = 0, slowTo = 1, fast = store.get('fast', false);
+let ts = 1, slowT = 0, slowTo = 1, speed = store.get('speed', store.get('fast', false) ? 2 : 1);
 const small = () => innerWidth <= 640 || innerHeight <= 560;
 
 /* ---------- Camera ---------- */
@@ -74,9 +75,9 @@ function renderArt() {
   const front = new Set(['shove', 'poke', 'twice', 'gust', 'dizzy', 'feather', 'match', 'blizzard', 'plan', 'swap', 'permit', 'over', 'cracker', 'hole', 'splash', 'flame', 'lightning', 'meteor', 'crank', 'prism']);
   const snap = (o, r, v, bg) => { s.background = new THREE.Color(bg); cam.position.copy(o).addScaledVector(v.normalize(), r / Math.tan(0.2269) * 1.12); cam.lookAt(o); cam.updateMatrixWorld(); gfx.r.setRenderTarget(null); gfx.r.render(s, cam); x.drawImage(gfx.r.domElement, 0, 0, W, H); return c.toDataURL('image/jpeg', 0.88); };
   for (const [id, d] of Object.entries(CARDS)) {
-    const g = new THREE.Group(); if (id === 'domino') for (let i = 0; i < 4; i++) { const m = build.domino(i).group; m.position.set(i * 0.95, Math.max(0, 2 - i) * -0.12, -i * 0.35); m.rotation.set(0, 0.55, 0); m.rotateX(i < 3 ? (3 - i) * 0.17 : 0); g.add(m); } else g.add(build[id === 'shove' ? 'hand' : id]().group);
+    const g = new THREE.Group(); if (id === 'domino') for (let i = 0; i < 4; i++) { const m = build.domino(i).group; m.position.set(i * 0.95, Math.max(0, 2 - i) * -0.12, -i * 0.35); m.rotation.set(0, 0.55, 0); m.rotateX(i < 3 ? (3 - i) * 0.17 : 0); g.add(m); } else g.add(d.type === 'tower' ? tower(id).group : build[id === 'shove' ? 'hand' : id]().group);
     s.add(g); const b = new THREE.Box3().setFromObject(g), z = b.getSize(new THREE.Vector3()), o = b.getCenter(new THREE.Vector3()), r = Math.max(z.y, Math.hypot(z.x, z.z) * 0.64) * 0.5;
-    art[id] = snap(o, r, front.has(id) ? new THREE.Vector3(0.3, 0.15, 1) : new THREE.Vector3(0.75, 0.5, 1), TINT[d.type]); s.remove(g);
+    art[id] = snap(o, r, front.has(id) ? new THREE.Vector3(0.3, 0.15, 1) : new THREE.Vector3(0.75, 0.5, 1), TINT[d.type]); if (d.type === 'tower') { g.clear(); g.add(tower(id, 2).group); art[id + '+'] = snap(o, r * 1.06, new THREE.Vector3(0.75, 0.5, 1), TINT.tower); } s.remove(g);
   }
   size(200, 210); const m = gnomeMesh(), a = m.at, M = new THREE.Matrix4(), col = new THREE.Color(), hats = [0, 0xf4b400, 0x2f6fb0], bal = new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 16), new THREE.MeshStandardMaterial({ color: 0xf0567a, roughness: 0.2 })); s.add(m, bal);
   for (const [id, k] of Object.entries(KINDS)) {
@@ -95,7 +96,7 @@ const names = (d, wave, f) => tally(wave).map(x => x[0]).filter(k => f(versus(d,
 function traitRows(k) { const d = el('dl', 'tr'); for (const [a, b] of traits(k)) d.append(el('div', a[0] === 'W' ? 'w' : 'r', el('dt', '', a), el('dd', '', b.join(', ')))); return d; }
 function cardEl(c, tag = 'button', wave = null) {
   const d = def(c), w = words(c), p = el('p'); if (w.length) p.append(el('i', '', w.join('. ') + '.'), ' '); p.append(...rich(textOf(c)));
-  return el(tag, `card ${d.type}${c.up ? ' up' : ''}`, picture(art[c.id]), el('em', '', has(c, 'Unplayable') ? '–' : String(cost(c))), el('b', '', d.name + (c.up ? '+' : '')), el('small', '', TYPES[d.type]), p, wave ? fitEl(d, wave) : '');
+  return el(tag, `card ${d.type}${c.up ? ' up' : ''}`, picture((c.up && art[c.id + '+']) || art[c.id]), el('em', '', has(c, 'Unplayable') ? '–' : String(cost(c))), el('b', '', d.name + (c.up ? '+' : '')), el('small', '', TYPES[d.type]), p, wave ? fitEl(d, wave) : '');
 }
 // Definitions for every keyword a card uses.
 function termsOf(c) { const t = new Set(words(c)); if (['tower', 'trap', 'spell'].includes(def(c).type)) t.add(TYPES[def(c).type]); for (const m of textOf(c).matchAll(/\*([^*]+)\*/g)) t.add(m[1]); return [...t].filter(k => KEYWORDS[k]); }
@@ -110,9 +111,16 @@ const waves = () => lvl()?.waves ?? plan().waves[G.level], levels = () => (lvl()
 const tier = () => lvl()?.tier ?? plan().tier?.[G.level] ?? G.level; // difficulty; the daily climbs faster
 const money = n => { const k = Math.round(n * (owns('purse') ? 1.4 : 1)); G.gold += k; return k; };
 
+const BOUNCE = { tower: ['Tower hit', 30], trap: ['Trap hit', 20], gnome: ['Gnome hit', 10] }, MAXX = 5; // points per bounce, highest multiplier on a fall
 const hooks = {
+  // A gnome pushed by a spell knocked into something: n is how many times in this flight.
+  bounce(g, type, n) {
+    if (!G || G.phase === 'over') return; const [name, base] = BOUNCE[type], pts = Math.round(base * n * (1 + G.level * 0.25)); G.bounces++; G.score += pts; pop(g, `${name} +${pts}`, 'b'); sfx('bounce', n);
+    if (n > 1) repMark(3 + n * 2, G.chain, 0.9); if (n === 4) { slowmo(0.35, 0.4); fx.ring(g, 3, 0xffd04a, 0.4); }
+    if (!store.get('taught3', false) && lvl() !== K.LEVELS[0]) { store.set('taught3', true); tip('Bounce: use a spell to knock a gnome into a tower, trap or other gnome for extra points.'); setTimeout(() => tip(''), 6000); }
+  },
   fell(g) {
-    if (!G) return; if (G.phase === 'over') return sim.sound(1, g); G.chain++; G.chainT = 1.6; G.falls++; G.best = Math.max(G.best, G.chain); const pts = Math.round(g.k.pts * (1 + Math.floor(G.chain / 5) * 0.5) * (1 + G.level * 0.25)); G.score += pts; sim.sound(G.chain, g); pop(g, '+' + pts);
+    if (!G) return; if (G.phase === 'over') return sim.sound(1, g); G.chain++; G.chainT = 1.6; G.falls++; G.best = Math.max(G.best, G.chain); const pts = Math.round(g.k.pts * (1 + Math.floor(G.chain / 5) * 0.5) * (1 + G.level * 0.25)), x = 1 + Math.min(g.fl?.n || 0, MAXX - 1); G.score += pts * x; sim.sound(G.chain, g); pop(g, x > 1 ? `+${pts * x}  ×${x}` : '+' + pts, x > 1 ? 'x' : '');
     if (owns('bell') && !G.rang && G.chain >= 6 && G.phase === 'wave') { G.rang = true; gain(1); draw(1); }
     if (g.k.boss) { slowmo(0.22, 1.5); focusOn(g, 1.5); fx.confetti(g, 90); banner(g.k.name + ' down'); sfx('clear'); repMark(40 + G.chain, G.chain, 1.3); }
     else if (G.chain % 10 === 0) { slowmo(0.3, 0.55); fx.confetti(g, 45); gfx.wave(g, 0.8); focusOn(g, 0.6); }
@@ -129,7 +137,7 @@ const hooks = {
 function newSim(seed, opt) { sim?.dispose(); fx.clear(); gfx.aimSun(); sim = new Sim(gfx, fx, RAPIER, seed, hooks, opt); fitCamera(); gfx.r.compile(gfx.scene, gfx.cam); }
 
 function start(mode, seed, { target = 0, day = null, saved = null, lv = 0 } = {}) {
-  G = { lv, built: 0, cast: 0,  mode, seed, target, day, kit: null, trinkets: [], gold: 0, lives: LIVES, level: 0, wave: 0, score: 0, falls: 0, best: 0, far: 0, leaks: 0, hist: [[]], deck: [], road: null, chain: 0, chainT: 0, energy: 0, draw: [], hand: [], disc: [], exh: [], phase: 'choice', played: 0, spells: 0, removed: 0 };
+  G = { lv, built: 0, cast: 0,  mode, seed, target, day, kit: null, trinkets: [], gold: 0, lives: LIVES, level: 0, wave: 0, score: 0, falls: 0, bounces: 0, best: 0, far: 0, leaks: 0, hist: [[]], deck: [], road: null, chain: 0, chainT: 0, energy: 0, draw: [], hand: [], disc: [], exh: [], phase: 'choice', played: 0, spells: 0, removed: 0 };
   show('chain', false); show('hTargetBox', target > 0); $('hTarget').textContent = fmt(target); for (const k in last) delete last[k]; $('hand').replaceChildren(); els.clear(); repReset();
   $('hud').classList.toggle('camp', mode === 'camp'); $('hGoldL').textContent = mode === 'camp' ? 'Coins' : 'Gold'; if (saved) return restore(saved);
   if (mode === 'camp') { const l = lvl(); G.lives = K.LIVES; G.kit = K.camp.kit; G.trinkets = K.camp.trk.slice(0, K.slots()); G.deck = K.deckCards(); return enter({ seed: l.seed, cond: l.cond, foes: l.foes, boss: l.boss, biome: BIOMES[l.b].id, haz: l.haz }); }
@@ -246,7 +254,7 @@ function viewCards(title, cards, back, onPick = null, faceOf = null) {
 /* ---------- Saving ---------- */
 const slot = () => (G.mode === 'camp' ? 'camprun' : 'run2');
 function save() {
-  const ix = c => G.deck.indexOf(c), pile = p => p.map(ix).filter(i => i >= 0), pick = ['mode', 'seed', 'target', 'day', 'kit', 'trinkets', 'gold', 'lives', 'level', 'wave', 'score', 'falls', 'best', 'far', 'hist', 'deck', 'road', 'energy', 'stage', 'removed', 'umbrella', 'anvil', 'lv', 'built', 'cast'];
+  const ix = c => G.deck.indexOf(c), pile = p => p.map(ix).filter(i => i >= 0), pick = ['mode', 'seed', 'target', 'day', 'kit', 'trinkets', 'gold', 'lives', 'level', 'wave', 'score', 'falls', 'bounces', 'best', 'far', 'hist', 'deck', 'road', 'energy', 'stage', 'removed', 'umbrella', 'anvil', 'lv', 'built', 'cast'];
   store.set(slot(), { ...Object.fromEntries(pick.map(k => [k, G[k]])), piles: ['draw', 'hand', 'disc', 'exh'].map(k => pile(G[k])), junk: [...G.draw, ...G.hand, ...G.disc].filter(c => c.junk).length, towers: sim.towers.map(t => [t.pad.i, pile(t.cards)]), traps: sim.traps.map(t => [ix(t.card), t.s, t.lat]) });
 }
 function restore(s) {
@@ -290,11 +298,11 @@ const wkey = () => G.level * 100 + G.wave;
 
 /* ---------- End of a run ---------- */
 function finish(won) {
-  if (G.phase === 'over') return; if (!won) G.hist[G.level].push('r'); G.won = won; store.set(slot(), null); cancelDrag(); const L = lvl(), res = L && K.complete(L, { lost: K.LIVES - G.lives, best: G.best, built: G.built, cast: G.cast, gold: G.gold }, won), key = L ? 'camp.' + G.lv : G.mode === 'daily' ? 'daily2.' + G.day : 'best2', old = store.get(key, 0); if (G.score > old) store.set(key, G.score); if (won && !L) store.set('wins', store.get('wins', 0) + 1);
+  if (G.phase === 'over') return; if (!won) G.hist[G.level].push('r'); G.won = won; store.set(slot(), null); cancelDrag(); const L = lvl(), res = L && K.complete(L, { lost: K.LIVES - G.lives, best: G.best, built: G.built, cast: G.cast, bounces: G.bounces, gold: G.gold }, won), key = L ? 'camp.' + G.lv : G.mode === 'daily' ? 'daily2.' + G.day : 'best2', old = store.get(key, 0); if (G.score > old) store.set(key, G.score); if (won && !L) store.set('wins', store.get('wins', 0) + 1);
   sfx(won ? 'clear' : 'over'); if (won) for (let i = 0; i < 4; i++) fx.confetti(sim.world.at(sim.world.len * (0.2 + i * 0.2)), 60); else slowmo(0.25, 1.2); focusOn(sim.world.home, 1.6); G.phase = 'over'; const run = G;
   setTimeout(() => {
     if (G !== run) return; $('over').classList.toggle('camp', !!L); show('oCamp', !!L); show('oSquares', !L); show('bMap', !!L); show('bNext', !!L && won && G.lv + 1 < K.LEVELS.length); $('bAgain').className = L && won ? '' : 'go'; show('bMenu', !L); show('bCopy', !L); if (L) $('oCamp').replaceChildren(...ui.results(L, res)); $('oTitle').textContent = L ? (won ? `Level ${G.lv + 1} done` : `Lost at wave ${Math.min(G.wave + 1, waves())} of ${waves()}`) : won ? (G.mode === 'daily' ? 'Daily complete' : 'Run complete') : `Level ${G.level + 1}, wave ${Math.min(G.wave + 1, waves())}`; $('oScore').textContent = fmt(G.score); $('oSquares').replaceChildren(...G.hist.filter(l => l.length).map(l => el('div', '', ...l.map(h => el('i', h)))));
-    const rows = [['Kit', KITS[G.kit]?.name || 'None'], ['Gnomes knocked off', G.falls], ['Best chain', G.best], ['Longest flight', G.far.toFixed(1) + ' m'], ['Personal best', fmt(Math.max(old, G.score))]]; if (L) rows.splice(0, 1, ['Lives lost', K.LIVES - G.lives]), rows.push(['Coins earned', `+${res.coins}`]); if (G.mode === 'daily') rows.unshift(['Daily', gimmickOf(G.day).name]); if (G.target) rows.push(['Target', fmt(G.target)]);
+    const rows = [['Kit', KITS[G.kit]?.name || 'None'], ['Gnomes knocked off', G.falls], ['Best chain', G.best], ['Bounces', G.bounces || 0], ['Longest flight', G.far.toFixed(1) + ' m'], ['Personal best', fmt(Math.max(old, G.score))]]; if (L) rows.splice(0, 9, ['Lives lost', K.LIVES - G.lives], ['Best chain', G.best], ['Bounces', G.bounces || 0], ['Personal best', fmt(Math.max(old, G.score))], ['Coins earned', `+${res.coins}`]); if (G.mode === 'daily') rows.unshift(['Daily', gimmickOf(G.day).name]); if (G.target) rows.push(['Target', fmt(G.target)]);
     $('oStats').replaceChildren(...rows.map(([a, b]) => el('div', '', el('dt', '', a), el('dd', '', String(b))))); if (G.score > 0 && !L) try { history.replaceState(null, '', challenge()); } catch { /* sandboxed */ } setScreen('over'); repFlush();
   }, won ? 2200 : 1500);
 }
@@ -311,7 +319,7 @@ function flashTip(t) { tip(t); clearTimeout(tip.t); tip.t = setTimeout(() => !dr
 function cardTip(c) { const d = def(c), wave = G.next || [], a = d.f ? names(d, wave, v => v >= 1.4) : '', z = d.f ? names(d, wave, v => v <= 0.7) : '', why = blocked(c), w = el('div', 'cardtip', el('div', 'full', el('b', '', def(c).name + (c.up ? '+' : '')), el('p', '', ...(words(c).length ? [el('i', '', words(c).join('. ') + '. ')] : []), ...rich(textOf(c)))), defsEl(termsOf(c).filter(k => !small() || !TYPES[k.toLowerCase()]))); if (a) w.append(el('p', 'good', 'Strong against ' + a)); if (z) w.append(el('p', 'bad', 'Weak against ' + z)); if (why) w.append(el('strong', '', why)); return w; }
 function banner(t) { const b = $('banner'); b.textContent = t; b.hidden = true; void b.offsetWidth; b.hidden = false; clearTimeout(banner.t); banner.t = setTimeout(() => { b.hidden = true; }, 1500); }
 const pops = []; let popI = 0;
-function pop(p, text, cls = '') { const s = gfx.project({ x: p.x, y: Math.max(p.y, p.ry ?? p.y), z: p.z }); let o = pops[popI]; if (!o) { o = pops[popI] = el('b'); $('pops').append(o); } popI = (popI + 1) % 18; o.textContent = text; o.className = cls; const x = s.x * innerWidth, y = (1 - s.y) * innerHeight; o.animate([{ opacity: 1, transform: `translate(${x}px,${y}px) translate(-50%,-50%) scale(1.5)` }, { opacity: 1, transform: `translate(${x}px,${y - 26}px) translate(-50%,-50%) scale(1)`, offset: 0.25 }, { opacity: 0, transform: `translate(${x}px,${y - 62}px) translate(-50%,-50%)` }], { duration: 900, easing: 'ease-out' }); }
+function pop(p, text, cls = '') { const s = gfx.project({ x: p.x, y: Math.max(p.y, p.ry ?? p.y), z: p.z }); let o = pops[popI]; if (!o) { o = pops[popI] = el('b'); $('pops').append(o); } popI = (popI + 1) % 18; o.textContent = text; o.className = cls; const m = Math.min(o.offsetWidth / 2 + 8, innerWidth / 2), x = clamp(s.x * innerWidth, m, innerWidth - m), y = (1 - s.y) * innerHeight; o.animate([{ opacity: 1, transform: `translate(${x}px,${y}px) translate(-50%,-50%) scale(1.5)` }, { opacity: 1, transform: `translate(${x}px,${y - 26}px) translate(-50%,-50%) scale(1)`, offset: 0.25 }, { opacity: 0, transform: `translate(${x}px,${y - 62}px) translate(-50%,-50%)` }], { duration: 900, easing: 'ease-out' }); }
 // Coming wave: who, how many, what they do and what beats them.
 function foePanel() {
   const box = $('foes'), c = ROADS[G.road.cond], g = G.mode === 'daily' ? gimmickOf(G.day) : null, planning = G.phase === 'plan'; box.classList.toggle('mini', !planning); box.replaceChildren();
@@ -372,7 +380,7 @@ addEventListener('keydown', e => {
 });
 function pause() { cancelDrag(); $('bQuit').textContent = lvl() ? 'End level' : 'End run'; setScreen('pause'); } function resume() { setScreen('play'); }
 const TIERS = ['low', 'medium', 'high']; let gq = store.get('gfx', 'auto');
-function labels() { $('bSound').textContent = 'Sound ' + (audio.on ? 'on' : 'off'); $('bGfx').textContent = 'Graphics: ' + gq; $('bSpeed').textContent = fast ? '2×' : '1×'; }
+function labels() { $('bSound').textContent = 'Sound ' + (audio.on ? 'on' : 'off'); $('bGfx').textContent = 'Graphics: ' + gq; $('bSpeed').textContent = speed + '×'; }
 function applyGfx() { gfx.auto = gq === 'auto'; if (gq !== 'auto') gfx.setTier(TIERS.indexOf(gq)); labels(); }
 function click(id, f) { $(id).addEventListener('click', e => { unlock(); e.currentTarget.blur(); f(); }); }
 const campSeed = n => K.LEVELS[n].seed, playLevel = (n, saved = null) => { ui.leave(); start('camp', campSeed(n), { lv: n, saved }); const F = rig.fit; Object.assign(rig, { c: F.c.clone(), d: F.d * 1.15, az: F.az + 0.1, pt: F.pt, ft: 0 }); };
@@ -415,9 +423,12 @@ function stepBot(h) {
 
 /* ---------- Loop ---------- */
 let prev = 0;
+const SPEEDS = [1, 2, 4, 8];
 function advance(real) {
-  slowT -= real; const aiming = drag && (drag.moved || drag.sel), drg = aiming ? 0.14 : 1, want = Math.min(drg, slowT > 0 ? slowTo : 1) * (fast && G && drg === 1 && slowT <= 0 ? 2 : 1); ts = damp(ts, want, want < ts ? 22 : 6, real);
-  const run = screen_ !== 'pause' && !(screen_ === 'deck' && G?.phase === 'wave') && !(screen_ === 'over' && sim.g.length > 140), dt = run ? real * ts : 0; if (dt > 0) { const n = Math.ceil(dt / 0.0175); for (let i = 0; i < n; i++) { const h = dt / n; if (G) { if (screen_ === 'play') stepRun(h); if (bot.on) stepBot(h); } else stepDemo(h); sim.step(h); } fx.update(dt); } sim.draw(dt); return dt;
+  const quick = G && (G.phase === 'wave' || G.phase === 'clear') ? speed : 1; slowT -= real * quick; const aiming = drag && (drag.moved || drag.sel), drg = aiming ? 0.14 : 1, want = Math.min(drg, slowT > 0 ? slowTo : 1) * (drg === 1 && slowT <= 0 ? quick : 1); ts = damp(ts, want, want < ts ? (ts > 2 ? 60 : 22) : 6, real);
+  const run = screen_ !== 'pause' && !(screen_ === 'deck' && G?.phase === 'wave') && !(screen_ === 'over' && sim.g.length > 140), t0 = performance.now(); let dt = run ? real * ts : 0; if (dt > 0) { const n = Math.ceil(dt / 0.0175), h = dt / n; for (let i = 0; i < n; i++) {
+    if (i && ts > 1.1 && !bot.on && performance.now() - t0 > 11) { dt = h * i; break; } // Too slow for this speed: run slower instead of dropping frames.
+    if (G) { if (screen_ === 'play') stepRun(h); if (bot.on) stepBot(h); } else stepDemo(h); sim.step(h); } fx.update(dt); } sim.draw(dt); return dt;
 }
 function frame(now) {
   requestAnimationFrame(frame); if (window.__gnomefall.hold) return; const ms = now - prev; prev = now; const real = clamp(ms / 1000, 0.001, 0.05); gfx.watch(ms); let dt = real; if (mapped()) { ui.tick(real); mapCamera(real); fx.update(real); gfx.sat = 1.18; gfx.render(real, null); audio.level = 0.1; tick(); return; } dt = advance(real); moveCamera(dt, real); gfx.sat = damp(gfx.sat, drag && (drag.moved || drag.sel) ? 0.85 : 1.18, 10, real); gfx.render(dt, sim.hole); if (G) { if (G.road) hudTick(); if (screen_ === 'play' && G.phase !== 'plan') repGrab(real, gfx); } if (screen_ === 'over') repDraw(real); audio.level = G && G.phase === 'wave' ? clamp(0.25 + G.level * 0.12 + G.chain / 30) : 0.1; tick();
@@ -431,7 +442,7 @@ async function boot() {
 addEventListener('resize', () => { if (!gfx) return; gfx.resize(); if (mapped()) return; fitCamera(); cancelDrag(); if (G?.road && screen_ === 'play') { fan(); foePanel(); } }); document.addEventListener('visibilitychange', () => { suspend(document.hidden); if (document.hidden && screen_ === 'play' && G.phase === 'wave' && !bot.on) pause(); });
 addEventListener('hashchange', () => { if (screen_ === 'title' && sim) menu(); });
 click('bDaily', () => start('daily', hash('daily-' + today()), { day: today() })); click('bRandom', () => start('random', Math.floor(Math.random() * 2e9))); click('bCont', () => { const r = store.get('run2', null); if (r) start(r.mode, r.seed, { target: r.target, day: r.day, saved: r }); });
-click('bStart', startWave); click('bPause', pause); click('bResume', resume); click('bQuit', () => { setScreen('play'); finish(false); }); click('bMain', () => (lvl() ? toMap(G.lv) : menu())); click('bCamp', () => toMap()); click('bMap', () => toMap(G.lv)); click('bNext', () => { const n = G.lv + 1; toMap(n); ui.panel(n); }); click('bPGuide', () => { ui.guide('pause', !lvl()); }); click('bSound', () => { setSound(!audio.on); labels(); }); click('bGfx', () => { const o = ['auto', ...TIERS]; gq = o[(o.indexOf(gq) + 1) % 4]; store.set('gfx', gq); applyGfx(); fitCamera(); }); click('bSpeed', () => { fast = !fast; store.set('fast', fast); labels(); });
+click('bStart', startWave); click('bPause', pause); click('bResume', resume); click('bQuit', () => { setScreen('play'); finish(false); }); click('bMain', () => (lvl() ? toMap(G.lv) : menu())); click('bCamp', () => toMap()); click('bMap', () => toMap(G.lv)); click('bNext', () => { const n = G.lv + 1; toMap(n); ui.panel(n); }); click('bPGuide', () => { ui.guide('pause', !lvl()); }); click('bSound', () => { setSound(!audio.on); labels(); }); click('bGfx', () => { const o = ['auto', ...TIERS]; gq = o[(o.indexOf(gq) + 1) % 4]; store.set('gfx', gq); applyGfx(); fitCamera(); }); click('bSpeed', () => { speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]; store.set('speed', speed); labels(); });
 const sorted = p => p.slice().sort((a, b) => def(a).name.localeCompare(def(b).name));
 click('bDraw', () => { cancelDrag(); viewCards('Draw pile', sorted(G.draw), 'play'); }); click('bDisc', () => { cancelDrag(); viewCards('Discard pile', sorted(G.disc), 'play'); }); click('bBack', () => setScreen(backTo));
 click('bAgain', () => lvl() ? playLevel(G.lv) : start(G.mode, G.mode === 'random' && !G.target ? Math.floor(Math.random() * 2e9) : G.seed, { target: G.target, day: G.day })); click('bCopy', copyResult); click('bClip', saveClip); click('bMenu', menu);

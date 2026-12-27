@@ -6,6 +6,7 @@ import { gnomeMesh, gnomeTime, build, mesh, mat, MAXG } from './models.js';
 import { premult, SMOKE, GLOW, STREAK } from './fx.js';
 import { POWER } from './cards.js';
 import { KINDS, BIT } from './foes.js';
+import { tower, sizeOf, ACCENT } from './tiers.js';
 import { sfx, fall as fallSound } from './audio.js';
 import { clamp, damp, lerp, rand, pick, smooth, rng, TAU } from './util.js';
 
@@ -21,7 +22,7 @@ export class Sim {
   constructor(gfx, fx, R, seed, hooks, opt = {}) {
     Object.assign(this, { gfx, fx, R, hooks, opt });
     this.phys = new R.World({ x: 0, y: -22, z: 0 });
-    this.root = new THREE.Group(); gfx.scene.add(this.root); this.world = new World(seed, this.phys, R, opt); this.root.add(this.world.group);
+    this.own = new Map(); this.cur = null; this.root = new THREE.Group(); gfx.scene.add(this.root); this.world = new World(seed, this.phys, R, opt); this.root.add(this.world.group);
     this.g = []; this.act = []; this.props = []; this.queue = []; this.towers = []; this.t = 0; this.perk = {};
     this.mesh = gnomeMesh(); this.root.add(this.mesh);
     this.balloons = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 18, 14), new THREE.MeshStandardMaterial({ color: 0xf0567a, roughness: 0.2 }), 40); this.balloons.castShadow = true; this.balloons.frustumCulled = false; this.balloons.count = 0; this.root.add(this.balloons);
@@ -50,18 +51,39 @@ export class Sim {
     const tall = k.totem ? 1.05 * sc : 0, c = this.phys.createCollider(R.ColliderDesc.capsule(0.2 * sc + tall, 0.34 * sc).setTranslation(0, tall, 0).setMass(mass).setFriction(0).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitution(0.18).setCollisionGroups(k.ghost ? GHOST : SOLID), b), yaw = Math.atan2(p.t.x, p.t.z);
     b.setRotation(Q.setFromAxisAngle(UP, yaw), true);
     const g = { kind, k, b, c, mass, sc, s, lane: k.boss ? 0 : clamp(lat, -1.2, 1.2), st: WALK, t: 0, w: 0, age: 0, phase: rand(TAU), yaw, flail: 0, sq: 0, bx: 0, bz: 0, flash: 0, hat: true, coat: k.coat ? new THREE.Color(k.coat) : pick(COATS), hatC: new THREE.Color(k.hat), speed: k.speed * (o.speedK || 1) * rand(0.93, 1.07), balloon: k.balloon || 0, block: Math.max(k.block || 0, extra?.shield ? 1 : 0), bcd: 0, bits: (k.bits || 0) | (o.gim === 'powder' && !k.boss ? BIT.barrel : 0), boom: k.boom || (o.gim === 'powder' && !k.boss), chill: 0, tar: 0, dizzy: 0, light: false, x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, ground: true, lx: p.x, lz: p.z, stomp: k.stomp, rb: k.reblock, call: k.calls, cd: 0, stuck: 0, wet: 0, burn: 0, frozen: 0, fcd: 0, shell: k.shell || 0, ab: k.forge || k.flood || k.reshell || k.scorch || k.bolt || k.phase || 0, hop: rand(0.2, 0.9), r0: rand(TAU), seen: {}, digAt: k.redig ? 0 : rand(0.18, 0.34) * this.world.len, rd: k.redig ? 3 : 0 };
-    this.g.push(g); return g;
+    this.own.set(b.handle, { gnome: g }); this.g.push(g); return g;
   }
   // Every push goes through here. type decides resistance; wobble makes later pushes stronger.
   push(g, x, y, z, w = 0.12, type = 'impact') {
     if (g.dead || (g.st === FALL && g.y < g.ry - 4)) return; if (g.st === DIG) { if (type !== 'blast' && type !== 'launch') return; this.#surface(g); }
     if (g.k.stone && type === 'blast' && this.res(g, 'blast') > 1) { this.eff(g, 'blast', 2); this.#crumble(g); }
     const el = this.mult(g, type); this.eff(g, type, el); if (el <= 0) return; if (g.block > 0 && type !== 'wind') { this.guard(g); return; }
+    if (this.src === 'spell') this.fly(g); else if ((this.src === 'tower' || this.src === 'trap') && type !== 'wind' && type !== 'water') this.bounce(g, this.src, this.cur);
     if (type === 'blast' && g.balloon > 0) this.#pop(g); if (type === 'wind') g.windy = this.t + 0.12;
     const m = g.mass * (g.light ? 0.5 : 1), k = this.force() * (1 + g.w) * el * (g.shell > 0 && type !== 'fire' ? 0.4 : 1) * (this.moon > 0 ? 1.15 : 1) * (g.chill > 0 ? Math.max(this.res(g, 'frost'), 1) : 1) * (g.frozen > 0 ? 1.5 : 1) * (g.wet > 0 && this.opt.kit === 'storm' ? 1.4 : 1) * (g.chill > 0 && this.opt.kit === 'frost' ? 1.5 : 1) * (m > 1 ? m ** 0.42 : 1); if (k <= 0) return;
+    if (this.src === 'spell' && type !== 'wind' && !this.noAim) [x, y, z] = this.#aim(g, x, y, z, k / m);
     g.b.applyImpulse({ x: x * k, y: y * k, z: z * k }, true); g.w = Math.min(g.w + w * (g.k.boss ? 1.5 : 1), 4); g.flash = Math.max(g.flash, 0.7);
     if (g.shell > 0 && type !== 'wind' && g.bcd <= 0) { g.bcd = 0.3; if (--g.shell <= 0) this.#melt(g); else sfx('block'); }
     if (Math.hypot(x, y, z) * k / m > 2.6) this.topple(g);
+  }
+  // Aim assist: a spell push that would just miss a tower goes straight at it, at a height that hits. e: speed gained per unit of push.
+  #aim(g, x, y, z, e) {
+    const l = Math.hypot(x, z); if (l < 4) return [x, y, z]; let b = null, c = 0.88;
+    for (const t of this.towers) { const dx = t.pad.x - g.x, dz = t.pad.z - g.z, d = Math.hypot(dx, dz); if (d > 6 || d < 0.9) continue; const q = (dx * x + dz * z) / (d * l); if (q > c) { c = q; b = [dx / d, dz / d, d, t.pad.y + 0.9 - g.y]; } }
+    if (!b) return [x, y, z]; const v = g.b.linvel(), s = v.x * b[0] + v.z * b[1]; g.b.setLinvel({ x: b[0] * s, y: v.y, z: b[1] * s }, true); const t = Math.max(b[2] - 0.9, 0.3) / (l * e); return [b[0] * l, clamp((11 * t + b[3] / t) / e, 0.15 * l, l), b[1] * l];
+  }
+  // Bounces. A push by a spell starts a flight; each tower, trap or gnome it knocks into before it falls or gets up is a bounce.
+  // A gnome knocked over by one in flight joins in with a flight of its own.
+  fly(g) { if (g.dead || g.st === FALL || g.st === DIG) return; g.fl ??= { n: 0, k: {}, hit: new Set() }; g.fl.t = this.t; }
+  bounce(g, type, key) { const f = g.fl; if (!f || g.dead || g.st === FALL || !key || f.hit.has(key)) return; f.hit.add(key); f.k[type] = (f.k[type] || 0) + 1; if (f.k[type] > 3) return; f.n++; f.t = this.t; this.hooks.bounce?.(g, type, f.n); }
+  #touch(g, dv, heavy) {
+    const near = []; this.phys.contactPairsWith(g.c, c => { const o = this.own.get(c.parent()?.handle); if (o) near.push([o, c]); });
+    for (const [o, c] of near) {
+      let n = 0; this.phys.contactPair(g.c, c, m => { n += m.numContacts(); }); if (!n) continue;
+      if (o.gnome) { const q = o.gnome; if (dv > heavy && !g.fl && q.fl && !q.dead) { this.fly(g); g.fl.hit.add(q); this.bounce(q, 'gnome', g); } }
+      else if (o.prop) { if (o.prop.src === 'spell') this.fly(g); else if (o.prop.src && dv > 1.5) this.bounce(g, o.prop.src, o.prop); }
+      else if (dv > 1.5) this.bounce(g, o.tower ? 'tower' : 'trap', o.tower || o.trap);
+    }
   }
   // Jets lose force on a gnome they have pushed for more than 6 s in total, so none can be held forever.
   tire(g, h) { g.jet = (g.jet || 0) + h; return g.jet > 6 ? Math.max(0.15, 1 - (g.jet - 6) * 0.4) : 1; }
@@ -98,6 +120,7 @@ export class Sim {
   #pop(g) { g.balloon = 0; sfx('pop'); this.fx.burst(10, { x: g.x, y: g.y + 1.6 * g.sc, z: g.z }, (x, y, z) => ({ vx: x * 5, vy: y * 5, vz: z * 5, size: 0.1, life: 0.5, color: [1.8, 0.4, 0.6], type: 3, g: 9 })); }
   topple(g, hard = 1) {
     if (g.dead || g.st === FALL || g.st === FLOAT) return; if (g.st === DIG) this.#surface(g); if (g.k.totem) return this.#split(g);
+    if (this.src === 'spell') this.fly(g);
     if (g.st !== DOWN) {
       g.b.lockRotations(false, true); const j = 2.4 * g.mass * g.sc * g.sc * 0.12; g.b.applyTorqueImpulse({ x: rand(-j, j), y: rand(-j, j) * 0.4, z: rand(-j, j) }, true);
       if (g.boom) { g.fuse = rand(0.12, 0.35); g.boom = false; }
@@ -124,7 +147,7 @@ export class Sim {
     if (g.lit !== undefined && (g.lit -= h) < 0) { delete g.lit; g.tar = 0; this.blast({ x: p.x, y: p.y, z: p.z }, 2.3, 9); if (g.dead) return; }
     const n = W.near(p.x, p.z, g.st === FALL ? -1 : g.st === WALK ? g.s : -1); g.near = n; g.ry = n.y; const foot = FEET * g.sc;
     if (g.st !== FALL && g.st !== FLOAT) { g.s = n.s; g.ground = Math.abs(n.lat) < HALF + 0.15 && p.y - n.y < foot + 0.28 && p.y > n.y - 0.3; if (g.ground) { g.lx = p.x; g.lz = p.z; } }
-    const heavy = K.boss ? 1.7 : 3;
+    const heavy = K.boss ? 1.7 : 3; if (g.st !== FALL && g.age > 0.2 && (g.fl ? dv > 1.5 : dv > heavy)) this.#touch(g, dv, heavy); if (g.fl && g.st === WALK && this.t - g.fl.t > 0.6) g.fl = null;
     if (dv > heavy && g.age > 0.2 && g.st !== FALL && !(g.windy > this.t) && (g.block > 0 || g.bcd > 0)) { if (g.block > 0) this.guard(g); g.b.setLinvel({ x: v.x * 0.15, y: Math.min(v.y, 1), z: v.z * 0.15 }, true); g.vx = v.x * 0.15; g.vy = Math.min(v.y, 1); g.vz = v.z * 0.15; return; }
     if (dv > heavy && g.age > 0.2 && g.st === WALK && g.shell > 0 && g.bcd <= 0) { g.bcd = 0.4; if (--g.shell <= 0) this.#melt(g); else { sfx('block'); g.b.setLinvel({ x: v.x * 0.4, y: Math.min(v.y, 1), z: v.z * 0.4 }, true); g.vx = v.x * 0.4; g.vy = Math.min(v.y, 1); g.vz = v.z * 0.4; return; } }
     if (dv > heavy && g.age > 0.2 && g.st !== FALL) { g.w = Math.min(g.w + dv * 0.012, 4); g.sq = Math.min(0.45, dv * 0.03); if (dv > 5) g.flash = 0.8; this.topple(g, dv / 6); if (g.dead) return; sfx('thud', clamp(1.5 / g.sc, 0.4, 1.6)); if (dv > 7 && g.cd < 0) { fx.dust(p, 4, 0.8 * g.sc); g.cd = 0.15; } if (K.boss) this.shake = Math.max(this.shake, 0.25); }
@@ -162,7 +185,7 @@ export class Sim {
       if (!g.ground && Math.hypot(v.x, v.y, v.z) < 1) { if ((g.stuck += h) > 0.5) { g.stuck = 0; const s = Math.sign(n.lat) || 1, r = W.right[n.i]; ny += 4; nx += r.x * s * 3.5; nz += r.z * s * 3.5; } } else g.stuck = 0;
       if (p.y < n.y - 1.5) this.#fell(g);
     } else if (g.st === RISE) {
-      g.t += h; const k = smooth(0, 0.35, g.t); g.b.setRotation(Q.copy(g.q0).slerp(Q2.setFromAxisAngle(UP, g.yaw), k), true); g.flail = 1 - k; if (g.t > 0.35) { g.st = WALK; }
+      g.t += h; const k = smooth(0, 0.35, g.t); g.b.setRotation(Q.copy(g.q0).slerp(Q2.setFromAxisAngle(UP, g.yaw), k), true); g.flail = 1 - k; if (g.t > 0.35) { g.st = WALK; g.fl = null; }
       if (Math.abs(n.lat) > HALF + 0.05) this.topple(g);
     } else if (g.st === FLOAT) {
       g.t += h; const c = W.at(g.s), k = 3.4 * h; nx += (clamp(c.x - p.x, -3, 3) - v.x) * k; nz += (clamp(c.z - p.z, -3, 3) - v.z) * k; ny += (clamp(c.y + 2.6 - p.y, -4, 4) - v.y) * k; g.flail = 0.5;
@@ -194,7 +217,7 @@ export class Sim {
   }
   sound(chain, g) { fallSound(chain, g.sc); }
   #arrive(g) { this.fx.dust(g, 10, 1.4); this.fx.ring(g, 3, 0xd22b2f, 0.4); sfx('leak'); this.shake = Math.max(this.shake, 0.4); this.#remove(g); this.hooks.leak(g); }
-  #remove(g) { g.dead = true; this.phys.removeRigidBody(g.b); }
+  #remove(g) { g.dead = true; this.own.delete(g.b.handle); this.phys.removeRigidBody(g.b); }
   blast(p, r, J) {
     if (this.opt.kit === 'pyro') r *= 1.25; for (const g of this.g) if (g.tar > 0 && Math.hypot(g.x - p.x, g.z - p.z) < r + 0.4) this.ignite(g);
     this.fx.explode(p, r / 3.6); sfx('boom'); this.shake = Math.max(this.shake, 0.35 + r * 0.1); this.gfx.ca = Math.max(this.gfx.ca, 0.007);
@@ -203,10 +226,10 @@ export class Sim {
   radial(p, r, J, up = 0.6, type = 'impact') { for (const g of [...this.g]) { if (g.dead) continue; const dx = g.x - p.x, dz = g.z - p.z, d = Math.hypot(dx, g.y - p.y, dz); if (d > r + 0.3 * g.sc) continue; const k = J * (1 - 0.55 * d / r), l = Math.hypot(dx, dz) || 1; this.push(g, dx / l * k, k * up, dz / l * k, 0.22, type); } for (const o of this.props) { if (o.dead) continue; const q = o.b.translation(), dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz); if (d < r && d > 0.05) o.b.applyImpulse({ x: dx / d * J, y: J * 0.5, z: dz / d * J }, true); } }
 
   /* ---------- Loose bodies: boulders, cannonballs, dominoes, ducks ---------- */
-  prop(o, desc, collider, life, each) { const b = this.phys.createRigidBody(desc), c = this.phys.createCollider(collider.setCollisionGroups(SOLID), b); this.root.add(o); const p = { o, b, c, life, t: 0, each, src: this.src, s0: o.scale.x }; this.props.push(p); return p; }
+  prop(o, desc, collider, life, each) { const b = this.phys.createRigidBody(desc), c = this.phys.createCollider(collider.setCollisionGroups(SOLID), b); this.root.add(o); const p = { o, b, c, life, t: 0, each, src: this.src, s0: o.scale.x }; this.own.set(b.handle, { prop: p }); this.props.push(p); return p; }
   #props(h) {
-    for (const p of this.props) { p.t += h; const q = p.b.translation(), r = p.b.rotation(); this.src = p.src; p.each?.(p, q, h); p.o.position.set(q.x, q.y, q.z); p.o.quaternion.set(r.x, r.y, r.z, r.w); const k = clamp((p.life - p.t) * 3); p.o.scale.setScalar(Math.max(k, 0.01) * p.s0);
-      if (q.y < CLOUD_TOP - 3 && !p.puff) { p.puff = true; this.fx.cloudPuff(q.x, q.z, 1.3, CLOUD_TOP - 3); } if (p.t > p.life || q.y < -34) { p.dead = true; p.o.removeFromParent(); this.phys.removeRigidBody(p.b); } }
+    for (const p of this.props) { p.t += h; const q = p.b.translation(), r = p.b.rotation(); this.src = p.src; this.cur = p; p.each?.(p, q, h); p.o.position.set(q.x, q.y, q.z); p.o.quaternion.set(r.x, r.y, r.z, r.w); const k = clamp((p.life - p.t) * 3); p.o.scale.setScalar(Math.max(k, 0.01) * p.s0);
+      if (q.y < CLOUD_TOP - 3 && !p.puff) { p.puff = true; this.fx.cloudPuff(q.x, q.z, 1.3, CLOUD_TOP - 3); } if (p.t > p.life || q.y < -34) { p.dead = true; p.o.removeFromParent(); this.own.delete(p.b.handle); this.phys.removeRigidBody(p.b); } }
     this.props = this.props.filter(p => !p.dead);
   }
   kinematic(x, y, z, collider) { const b = this.phys.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y, z)); this.phys.createCollider(collider.setCollisionGroups(SOLID), b); return b; }
@@ -214,19 +237,25 @@ export class Sim {
   /* ---------- Towers ---------- */
   addTower(pad, card) {
     if (pad.tower) { const t = pad.tower; t.cards.push(card); t.lv = Math.min(t.cards.reduce((a, c) => a + (c.up ? 2 : 1), 0), 3); this.#level(t); return t; }
-    const m = build[card.id](), t = { id: card.id, pad, m, cards: [card], lv: card.up ? 2 : 1, cd: 0.5, t: rand(TAU), stun: 0, born: 0, f: pad.fwd, r: v3(pad.fwd.z, 0, -pad.fwd.x) };
-    m.group.position.set(pad.x, pad.y, pad.z); m.group.rotation.y = pad.yaw; this.root.add(m.group); pad.tower = t; this.towers.push(t);
-    const C = this.R.ColliderDesc; t.block = this.kinematic(pad.x, pad.y + 0.9, pad.z, C.cylinder(0.9, 0.62).setFriction(0));
+    const t = { id: card.id, pad, m: null, cards: [card], lv: card.up ? 2 : 1, cd: 0.5, t: rand(TAU), stun: 0, born: 0, f: pad.fwd, r: v3(pad.fwd.z, 0, -pad.fwd.x) };
+    pad.tower = t; this.towers.push(t);
+    const C = this.R.ColliderDesc; t.block = this.kinematic(pad.x, pad.y + 0.9, pad.z, C.cylinder(0.9, 0.62).setFriction(0)); this.own.set(t.block.handle, { tower: t });
     const c = pad.road; if (card.id === 'wrecker') t.k = this.kinematic(c.x, c.y + 3, c.z, C.ball(0.92).setRestitution(0.2)); if (card.id === 'spinner') t.k = this.kinematic(pad.x, pad.y + 0.95, pad.z, C.capsule(2.75, 0.25).setTranslation(0, 0, 3.2).setRotation({ x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 }).setRestitution(0.3));
+    if (t.k) this.own.set(t.k.handle, { tower: t });
     if (card.id === 'frost') { t.ice = this.#zone(c.x, c.z, 3.2); }
     if (card.id === 'pump') t.ice = this.#zone(c.x, c.z, 3.2, Infinity, TAR);
-    this.#level(t); this.fx.dust(v3(pad.x, pad.y, pad.z), 14, 1.4); return t;
+    this.#level(t, true); this.fx.dust(v3(pad.x, pad.y, pad.z), 14, 1.4); return t;
   }
-  #level(t) { t.born = 0; t.badge?.removeFromParent(); const b = t.badge = new THREE.Group(); for (let i = 0; i < t.lv; i++) b.add(mesh(new THREE.OctahedronGeometry(0.13), mat(0xffcf4a, 0.3, 0.6, 0.5), Math.cos(Math.PI / 2 + (i - (t.lv - 1) / 2) * 0.5) * 1.0, 0.16, -Math.sin(Math.PI / 2 + (i - (t.lv - 1) / 2) * 0.5) * 1.0)); t.m.group.add(b); if (t.ice) t.ice.r = 2.7 + t.lv * 0.75; this.fx.ring(v3(t.pad.x, t.pad.y, t.pad.z), 2.4, 0xffdf9a, 0.5); }
-  removeTower(t) { t.pad.tower = null; t.m.group.removeFromParent(); this.phys.removeRigidBody(t.block); if (t.k) this.phys.removeRigidBody(t.k); if (t.ice) t.ice.dead = true; this.towers = this.towers.filter(x => x !== t); this.fx.dust(v3(t.pad.x, t.pad.y, t.pad.z), 12, 1.3); }
+  // Gives a tower the look of its level, with a show when it goes up.
+  #level(t, first = false) {
+    const p = t.pad, old = t.m, up = !first && old?.lv !== t.lv; t.born = 0; if (!old || up) { const m = t.m = tower(t.id, t.lv); m.lv = t.lv; m.group.position.set(p.x, p.y + [0, 0.1, 0.2][t.lv - 1], p.z); m.group.rotation.y = p.yaw; if (old) { old.group.removeFromParent(); for (const k of ['turret', 'arm']) if (old[k]) m[k].rotation.copy(old[k].rotation); } this.root.add(m.group); }
+    if (up) { const c = new THREE.Color(ACCENT[t.id]), q = v3(p.x, p.y + 1, p.z), n = t.lv - 1; this.fx.burst(22 * n, q, (x, y, z) => ({ vx: x * 5, vy: Math.abs(y) * 9 + 2, vz: z * 5, size: rand(0.08, 0.2), life: rand(0.5, 1.1), color: [c.r * 5 + 0.4, c.g * 5 + 0.4, c.b * 5 + 0.4], type: GLOW, add: 1, g: 9 })); this.fx.ring(p, 2.4 + n, ACCENT[t.id], 0.6, 2); this.gfx.wave(q, 0.3 * n); this.shake = Math.max(this.shake, 0.15 * n); sfx('star', n); }
+    t.badge?.removeFromParent(); const b = t.badge = new THREE.Group(); for (let i = 0; i < t.lv; i++) b.add(mesh(new THREE.OctahedronGeometry(0.13), mat(0xffcf4a, 0.3, 0.6, 0.5), Math.cos(Math.PI / 2 + (i - (t.lv - 1) / 2) * 0.5) * [1, 1.3, 1.5][t.lv - 1], 0.16, -Math.sin(Math.PI / 2 + (i - (t.lv - 1) / 2) * 0.5) * [1, 1.3, 1.5][t.lv - 1])); t.m.group.add(b); if (t.ice) t.ice.r = 2.7 + t.lv * 0.75; this.fx.ring(v3(t.pad.x, t.pad.y, t.pad.z), 2.4, 0xffdf9a, 0.5);
+  }
+  removeTower(t) { this.own.delete(t.block.handle); if (t.k) this.own.delete(t.k.handle); t.pad.tower = null; t.m.group.removeFromParent(); this.phys.removeRigidBody(t.block); if (t.k) this.phys.removeRigidBody(t.k); if (t.ice) t.ice.dead = true; this.towers = this.towers.filter(x => x !== t); this.fx.dust(v3(t.pad.x, t.pad.y, t.pad.z), 12, 1.3); }
   #tower(t, h) {
     const p = t.pad, pw = POWER[t.lv - 1], rate = (1 + 0.2 * (this.perk.drill || 0)) * this.over * (this.towers.some(o => o.id === 'metro' && o !== t && o.stun <= 0 && Math.hypot(o.pad.x - p.x, o.pad.z - p.z) < 9.5) ? 1.4 : 1), m = t.m, fx = this.fx; t.born += h; t.stun -= h;
-    const pop = t.born < 0.5 ? 1 + Math.sin(t.born * 26) * 0.22 * (1 - t.born / 0.5) : 1; m.group.scale.set(2 - pop, pop, 2 - pop);
+    const pop = t.born < 0.5 ? 1 + Math.sin(t.born * 26) * 0.22 * (1 - t.born / 0.5) : 1, sz = sizeOf(t.id, t.lv); m.group.scale.set((2 - pop) * sz, pop * sz, (2 - pop) * sz); if (t.stun <= 0 && t.lv > 1) { m.tick(this.t); if (t.lv > 2 && Math.random() < h * 5) { const c = t.col ??= new THREE.Color(ACCENT[t.id]), a = rand(TAU), r = rand(0.7, 1.4); fx.emit({ x: p.x + Math.cos(a) * r, y: p.y + rand(0.1, 0.8), z: p.z + Math.sin(a) * r, vy: rand(0.6, 1.5), size: rand(0.05, 0.1), life: rand(0.8, 1.5), color: [c.r * 4 + 0.3, c.g * 4 + 0.3, c.b * 4 + 0.3], type: GLOW, add: 1, drag: 0.2 }); } }
     if (t.ice) t.ice.off = t.stun > 0;
     if (t.stun > 0) { if (Math.random() < h * 8) fx.emit({ x: p.x, y: p.y + 1.8, z: p.z, vy: 1.5, size: 0.3, grow: 0.5, life: 0.8, color: [0.4, 0.38, 0.4], a: 0.5 }); if (t.id !== 'wrecker' && t.id !== 'spinner') return; }
     const H = h * rate, loc = g => { const x = g.x - p.x, z = g.z - p.z; return [x * t.f.x + z * t.f.z, x * t.r.x + z * t.r.z, g.y - p.y]; }; t.t += t.stun > 0 ? 0 : H;
@@ -293,7 +322,7 @@ export class Sim {
     const spot = id === 'banana' || id === 'mine' || id === 'door' || id === 'bumper', lat = spot && id !== 'mine' ? clamp(at.lat, -HALF + 0.9, HALF - 0.9) : 0, c = W.at(s, lat), m = id === 'domino' ? null : id === 'wall' ? build.wall(HALF * 2 - 0.1) : build[id](), t = { id, s, card, uses: 0, t: 0, lat: at.lat }, sd = at.lat >= 0 ? 1 : -1;
     if (m) { m.group.position.set(c.x, c.y, c.z); m.group.rotation.y = Math.atan2(-c.t.x, -c.t.z); scene.add(m.group); fx.dust(c, 6); } sfx('play'); this.traps.push(t);
     const on = (g, r) => !g.dead && g.st !== FALL && g.st !== FLOAT && g.st !== DIG && !g.k.nimble && !(g.k.ghost && !this.prism) && g.y - c.y < 1.7 * g.sc && Math.hypot(g.x - c.x, g.z - c.z) < r + 0.15 * g.sc;
-    const done = () => { t.dead = true; this.traps = this.traps.filter(x => x !== t); }; t.end = () => { m?.group.removeFromParent(); if (t.body) { this.phys.removeRigidBody(t.body); t.body = null; } };
+    const done = () => { t.dead = true; this.traps = this.traps.filter(x => x !== t); }; t.end = () => { m?.group.removeFromParent(); if (t.body) { this.own.delete(t.body.handle); this.phys.removeRigidBody(t.body); t.body = null; } };
     let sq = 0;
     if (id === 'spring') { t.uses = (up ? 7 : 4) + more; t.step = h => { t.t += h; sq = damp(sq, 0, 7, h); m.top.position.y = Math.sin(t.t * 40) * sq * 0.25; for (const g of [...this.g]) if (t.uses > 0 && on(g, 1.3) && (g.sprung || -9) < this.t - 0.6) { g.sprung = this.t; this.push(g, -c.r.x * sd * 7, 9.5, -c.r.z * sd * 7, 0.25, 'launch'); t.uses--; sq = 1; sfx('spring'); fx.ring(c, 2.2, 0xffffff, 0.3); } return t.uses > 0; }; }
     else if (id === 'banana') { t.uses = (up ? 4 : 2) + more; t.step = h => { for (const g of [...this.g]) if (t.uses > 0 && g.st === WALK && on(g, 0.75)) { t.uses--; g.dizzy = 3.2; const q = Math.sign(g.near?.lat || rand(-1, 1)) * 4.2; this.push(g, c.r.x * q, 3, c.r.z * q, 0.2); this.topple(g); sfx('spring'); } return t.uses > 0; }; }
@@ -303,7 +332,8 @@ export class Sim {
     else if (id === 'bumper') { t.uses = up ? 10 : 6; t.body = this.kinematic(c.x, c.y + 0.6, c.z, C.cylinder(0.6, 0.5).setFriction(0)); t.step = h => { sq = damp(sq, 0, 8, h); m.top.scale.set(1 + sq * 0.35, 1 - sq * 0.3, 1 + sq * 0.35); for (const g of [...this.g]) if (t.uses > 0 && on(g, 0.92) && (g.bumped || -9) < this.t - 0.4) { g.bumped = this.t; const dx = g.x - c.x, dz = g.z - c.z, q = c.r.x * dx + c.r.z * dz, sd = Math.sign(q) || 1, l = Math.hypot(dx, dz) || 1; this.push(g, dx / l * 5 + c.r.x * sd * 7, 3.4, dz / l * 5 + c.r.z * sd * 7, 0.25); t.uses--; sq = 1; sfx('spring'); fx.ring(c, 2, 0xffffff, 0.25); fx.sparks({ x: c.x, y: c.y + 0.8, z: c.z }, 5, 0.6); } return t.uses > 0; }; }
     else if (id === 'geyser') { t.forever = true; const T = up ? 3.5 : 5; t.t = T * 0.6; t.step = h => { if (this.live) t.t += h; if (Math.random() < h * (t.t > T - 0.8 ? 30 : 4)) fx.emit({ x: c.x + rand(-0.4, 0.4), y: c.y + 0.2, z: c.z + rand(-0.4, 0.4), vy: rand(1, 3), size: 0.14, grow: 0.3, life: 0.6, color: [0.85, 0.95, 1], a: 0.5 }); if (t.t < T) return true; t.t = 0; sfx('splash'); this.shake = Math.max(this.shake, 0.25); fx.ring(c, 3, 0x9fe0ff, 0.4); fx.burst(34, { x: c.x, y: c.y + 0.3, z: c.z }, (x, y, z) => ({ vx: x * 2.2, vy: rand(6, 15), vz: z * 2.2, size: rand(0.15, 0.4), grow: 0.5, life: rand(0.5, 1), color: [0.8, 1.2, 1.5], a: 0.6, g: 16, drag: 0.6 })); for (const g of [...this.g]) if (on(g, 1.9)) { const sd = Math.sign(g.near?.lat || rand(-1, 1)); this.push(g, c.r.x * sd * 5.5, 9.5, c.r.z * sd * 5.5, 0.25, 'launch'); this.soak(g); } return true; }; }
     else if (id === 'domino') { this.#dominoes(t, s, up ? 8 : 6); }
-    const step = t.step; this.act.push({ src: 'trap', step: h => { if (t.dead) return false; if (step(h)) return true; done(); return false; }, end: t.end });
+    if (t.body) this.own.set(t.body.handle, { trap: t });
+    const step = t.step; this.act.push({ src: 'trap', of: t, step: h => { if (t.dead) return false; if (step(h)) return true; done(); return false; }, end: t.end });
     t.kill = () => { done(); };
   }
   #dominoes(t, s, N) {
@@ -382,10 +412,10 @@ export class Sim {
     if (gim === 'quake' && this.tilt <= 0) { const cr = v3().setFromMatrixColumn(this.gfx.cam.matrixWorld, 0); cr.y = 0; this.tiltDir.copy(cr.normalize()); this.rock = Math.sin(this.t * 1.25); k = this.rock * 9.5; }
     G.x = this.tiltDir.x * k; G.y = g; G.z = this.tiltDir.z * k; this.phys.gravity = G;
     if (this.born.length) { for (const o of this.born) { const g = this.spawn('gnome', o.s, 0); if (!g) continue; g.k = { ...g.k, pts: 15 }; g.b.setTranslation({ x: o.x, y: o.y, z: o.z }, true); g.b.setLinvel({ x: o.v.x + rand(-1, 1), y: o.v.y, z: o.v.z + rand(-1, 1) }, true); Object.assign(g, { x: o.x, y: o.y, z: o.z, vx: o.v.x, vy: o.v.y, vz: o.v.z, chill: o.q.chill, tar: o.q.tar, w: o.q.w }); if (o.q.light) this.lighten(g); this.topple(g); } this.born.length = 0; }
-    this.src = 'tower'; for (const t of this.towers) this.#tower(t, h);
-    { const run = this.act; this.act = []; for (const a of run) { this.src = a.src || ''; if (a.step(h)) this.act.push(a); else a.end?.(); } }
+    this.src = 'tower'; for (const t of this.towers) { this.cur = t; this.#tower(t, h); }
+    { const run = this.act; this.act = []; for (const a of run) { this.src = a.src || ''; this.cur = a.of || a; if (a.step(h)) this.act.push(a); else a.end?.(); } }
     let i = 0; const zones = this.act.filter(a => a.zone); for (const v of shared.ice.value) { const z = zones[i++]; z ? v.set(z.x, z.z, z.r, z.k) : v.set(0, 0, 0, 0); }
-    this.phys.timestep = h; this.phys.step();
+    this.cur = null; this.phys.timestep = h; this.phys.step();
     this.#props(h); this.src = ''; for (const q of [...this.g]) if (!q.dead) this.#gnome(q, h);
     this.g = this.g.filter(q => !q.dead); if (this.ropes.length) this.ropes = this.ropes.filter(r => !r.cut && !r.a.dead && !r.b.dead);
   }
