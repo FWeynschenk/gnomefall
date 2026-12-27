@@ -8,7 +8,7 @@ export function level(o = {}) {
 }
 export function run(sec) { const n = Math.round(sec * 60); for (let i = 0; i < n; i++) { g.advance(1 / 60); g.gfx.waves.forEach(w => { w.t += 1 / 60; }); } }
 export function crowd(n = 40, a = 20, b = 32, kinds = ['gnome', 'gnome', 'runner', 'powder', 'gnome', 'brute', 'gnome', 'balloon']) { for (let i = 0; i < n; i++) g.sim.spawn(kinds[i % kinds.length], a + (b - a) * i / n, Math.sin(i * 2.4) * 1.2); }
-export function zoom(s, d = 24) { const p = g.sim.world.at(s); g.rig.c.set(p.x, p.y + 1, p.z); g.rig.d = d; const f = g.rig.fit; f.c.copy(g.rig.c); f.d = d; }
+export function zoom(s, d = 24, r = 0) { const p = g.sim.world.at(s, 0, r); g.rig.c.set(p.x, p.y + 1, p.z); g.rig.d = d; const f = g.rig.fit; f.c.copy(g.rig.c); f.d = d; }
 // Shows towers side by side at levels 1, 2 and 3 on a plain background, as a picture over the page.
 export async function looks(ids, w = 330, hgt = 300) {
   const THREE = await import('three'), { tower } = await import('./tiers.js'), s = new THREE.Scene(), l = new THREE.DirectionalLight(0xffe6c4, 3.4), cam = new THREE.PerspectiveCamera(26, w / hgt, 0.1, 100), c = document.createElement('canvas'), x = c.getContext('2d'), r = g.gfx.r; g.hold = true; l.position.set(-3, 5, 4); s.add(l); s.environment = g.gfx.env; s.environmentIntensity = 0.8; s.background = new THREE.Color(0x2f8b98); c.width = w * 3; c.height = hgt * ids.length; const info = []; r.setPixelRatio(1); r.setSize(w, hgt, false);

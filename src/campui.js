@@ -5,6 +5,7 @@ import { BIOMES, HAZARDS } from './biomes.js';
 import { CARDS, KITS, TRINKETS, ROADS, TYPES, mk } from './cards.js';
 import { KINDS, traits, rate, tally } from './foes.js';
 import * as K from './campaign.js';
+import { NETS } from './world.js';
 import { store, clamp } from './util.js';
 
 const { LEVELS, GOALS, PER } = K, $ = id => document.getElementById(id);
@@ -42,7 +43,7 @@ export function campaignUI(api) {
   const foeCard = k => { const F = KINDS[k], d = el('div', 'fi', picture(face[k]), el('div', '', el('b', '', F.name), el('p', '', F.text), traitRows(k))); if (F.boss) d.classList.add('boss'); return d; };
   function panel(n) {
     sel = n; const l = LEVELS[n], open_ = n <= K.camp.top, c = ROADS[l.cond], saved = api.saved(), run = saved && saved.lv === n, p = prize(l.reward), m = K.camp.st[n] || 0; $('lTitle').textContent = `Level ${n + 1}`;
-    const kinds = tally(K.allWaves(l)).map(x => x[0]); $('lFacts').replaceChildren(facts([['Place', BIOMES[l.b].name], ['Waves', String(l.waves)], ['Road', l.cond === 'quiet' ? '' : `${c.name}: ${c.text}`], ['Hazard', l.haz ? `${HAZARDS[l.haz].name}: ${HAZARDS[l.haz].text}` : ''], ['Boss', l.boss ? KINDS[l.boss].name : ''], ['Help', K.help(n) ? `${Math.round(K.help(n) * 100)}% fewer gnomes after your losses here` : ''], ['Best score', store.get('camp.' + n, 0) ? store.get('camp.' + n, 0).toLocaleString('en') : ''], ['Reward', n < K.camp.top ? '' : `${p[1]}${p[2] === 'Coins' ? '' : ` (${p[2].toLowerCase()})`}`]]), el('ul', 'goals', ...[[1, 'Win'], [2, 'Lose at most 3 lives'], [4, GOALS[l.goal.t].text(l.goal.n)]].map(([b, t]) => el('li', '', star(m & b), t))));
+    const kinds = tally(K.allWaves(l)).map(x => x[0]); $('lFacts').replaceChildren(api.mapSvg(l), facts([['Place', BIOMES[l.b].name], ['Road', l.map ? NETS[l.map].name : ''], ['Waves', String(l.waves)], ['Rule', l.cond === 'quiet' ? '' : `${c.name}: ${c.text}`], ['Hazard', l.haz ? `${HAZARDS[l.haz].name}: ${HAZARDS[l.haz].text}` : ''], ['Boss', l.boss ? KINDS[l.boss].name : ''], ['Help', K.help(n) ? `${Math.round(K.help(n) * 100)}% fewer gnomes after your losses here` : ''], ['Best score', store.get('camp.' + n, 0) ? store.get('camp.' + n, 0).toLocaleString('en') : ''], ['Reward', n < K.camp.top ? '' : `${p[1]}${p[2] === 'Coins' ? '' : ` (${p[2].toLowerCase()})`}`]]), el('ul', 'goals', ...[[1, 'Win'], [2, 'Lose at most 3 lives'], [4, GOALS[l.goal.t].text(l.goal.n)]].map(([b, t]) => el('li', '', star(m & b), t))));
     $('lFoes').replaceChildren(...kinds.map(foeCard)); const b = $('bPlay'); b.textContent = run ? `Continue at wave ${saved.wave + 1}` : 'Play'; b.disabled = !open_; $('lLock').hidden = open_; $('lLock').textContent = `Unlocks after level ${n}`; $('bRestart').hidden = !run; $('bEdit').hidden = $('bAuto').hidden = !open_; deckLine(); setScreen('level');
   }
   function deckLine() { const w = K.allWaves(LEVELS[sel]), d = K.camp.deck, up = d.filter(id => rate(CARDS[id], w) > 0).length, dn = d.filter(id => rate(CARDS[id], w) < 0).length; $('lDeck').replaceChildren(el('span', '', `Deck: ${d.length} cards`), el('span', 'good', `${up} strong here`), el('span', 'bad', `${dn} weak here`)); }

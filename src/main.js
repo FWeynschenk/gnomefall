@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import RAPIER from '../vendor/rapier.js';
 import { Gfx } from './gfx.js';
 import { Fx, Aim } from './fx.js';
-import { Sim } from './sim.js';
-import { HALF, PAD_OFF, roadShape } from './world.js';
+import { Sim, AIMED, REACH, BEAM } from './sim.js';
+import { HALF, PAD_OFF, NETS, sketch } from './world.js';
 import { build, gnomeMesh } from './models.js';
 import { BIOMES, HAZARDS, biomeOf } from './biomes.js';
 import * as K from './campaign.js';
@@ -36,9 +36,9 @@ function fitCamera() {
   const w = innerWidth, h = innerHeight, tall = h > w * 1.05, W = sim.world, cam = gfx.cam, sm = small();
   const az = tall ? Math.PI / 2 : -0.1, pt = tall ? 0.98 : 0.9, dir = dirOf(az, pt), c = new THREE.Vector3(0, 1, 0); let d = 60;
   const x1 = 1 - 24 / w, x0 = -1 + (w > 1000 ? 440 : 24) / w, top = 1 - 2 * (tall ? 112 : 46) / h, bot = -1 + 2 * (sm ? (tall ? 192 : 150) : 222) / h, pts = [];
-  for (let i = 0; i <= W.N; i += 6) for (const s of [-HALF, HALF]) { const p = W.at(i * W.step, s); pts.push(new THREE.Vector3(p.x, p.y, p.z)); }
+  for (const E of W.edges) for (let i = 0; i <= E.N; i += 6) for (const s of [-HALF, HALF]) { const p = E.at(i * E.step, s); pts.push(new THREE.Vector3(p.x, p.y, p.z)); }
   for (const p of W.pads) pts.push(new THREE.Vector3(p.x, p.y + 1.5, p.z));
-  const b = W.at(0); for (const [q, r] of [[W.home, 3.9], [new THREE.Vector3(b.x - b.t.x * 2.6, b.y, b.z - b.t.z * 2.6), 3]]) for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(q.x + Math.cos(i * 0.785) * r, q.y + (i % 2 ? 1.6 : 0), q.z + Math.sin(i * 0.785) * r));
+  for (const [q, r] of [[W.home, 3.9], ...W.burrows.map(b => [b, 3])]) for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(q.x + Math.cos(i * 0.785) * r, q.y + (i % 2 ? 1.6 : 0), q.z + Math.sin(i * 0.785) * r));
   const v = new THREE.Vector3(), R = new THREE.Vector3(), U = new THREE.Vector3();
   for (let k = 0; k < 24; k++) {
     cam.position.copy(c).addScaledVector(dir, d); cam.up.set(0, 1, 0); cam.lookAt(c); cam.updateMatrixWorld(true); let a = 9, b = -9, e = 9, f = -9;
@@ -140,7 +140,7 @@ function start(mode, seed, { target = 0, day = null, saved = null, lv = 0 } = {}
   G = { lv, built: 0, cast: 0,  mode, seed, target, day, kit: null, trinkets: [], gold: 0, lives: LIVES, level: 0, wave: 0, score: 0, falls: 0, bounces: 0, best: 0, far: 0, leaks: 0, hist: [[]], deck: [], road: null, chain: 0, chainT: 0, energy: 0, draw: [], hand: [], disc: [], exh: [], phase: 'choice', played: 0, spells: 0, removed: 0 };
   show('chain', false); show('hTargetBox', target > 0); $('hTarget').textContent = fmt(target); for (const k in last) delete last[k]; $('hand').replaceChildren(); els.clear(); repReset();
   $('hud').classList.toggle('camp', mode === 'camp'); $('hGoldL').textContent = mode === 'camp' ? 'Coins' : 'Gold'; if (saved) return restore(saved);
-  if (mode === 'camp') { const l = lvl(); G.lives = K.LIVES; G.kit = K.camp.kit; G.trinkets = K.camp.trk.slice(0, K.slots()); G.deck = K.deckCards(); return enter({ seed: l.seed, cond: l.cond, foes: l.foes, boss: l.boss, biome: BIOMES[l.b].id, haz: l.haz }); }
+  if (mode === 'camp') { const l = lvl(); G.lives = K.LIVES; G.kit = K.camp.kit; G.trinkets = K.camp.trk.slice(0, K.slots()); G.deck = K.deckCards(); return enter({ seed: l.seed, cond: l.cond, foes: l.foes, boss: l.boss, map: l.map, biome: BIOMES[l.b].id, haz: l.haz }); }
   newSim(seed, mode === 'daily' ? { gim: gimmickOf(day).id } : {}); gfx.mood(mode === 'daily' ? gimmickOf(day).mood : 'day'); chooseKit();
 }
 
@@ -166,22 +166,24 @@ function roadOptions() {
   const r = R('road'), lastLv = G.level === levels() - 1, easy = shuffle(['quiet', 'quiet', 'narrow'], r), hard = shuffle(Object.keys(ROADS).filter(k => ROADS[k].hard), r), daily = G.mode === 'daily', n = daily ? 1 : owns('map') ? 3 : 2, prev = G.road?.foes || [];
   const chiefs = shuffle(BOSSES.slice(), r), used = [], land = shuffle((plan().biomes?.[G.level] || BIOMES.map(b => b.id)).slice(), r); // Options differ in boss and, where possible, in gnomes.
   const crew = () => { let f; for (let i = 0; i < 6; i++) { f = pickFoes(Math.floor(tier()), r, prev); const k = f.slice().sort().join(); if (!used.includes(k)) { used.push(k); break; } } return f; };
-  return Array.from({ length: n }, (_, i) => ({ seed: Math.floor(r() * 2e9), cond: daily ? (G.level ? hard[0] : 'quiet') : i ? hard[i] : easy[0], foes: crew(), boss: lastLv ? 'emperor' : chiefs[i], biome: land[i % land.length], haz: daily || i % 2 || !G.level || biomeOf(land[i % land.length]).haz === 'any' ? null : biomeOf(land[i % land.length]).haz || null }));
+  // One old single road in the first level at most; never the last road again.
+  const grids = shuffle(Object.keys(NETS).filter(k => k !== G.road?.map && (G.level > 1 || NETS[k].from < 24)), r); if (!G.level && !daily) grids.splice(1, 0, null);
+  return Array.from({ length: n }, (_, i) => ({ seed: Math.floor(r() * 2e9), map: grids[i], cond: daily ? (G.level ? hard[0] : 'quiet') : i ? hard[i] : easy[0], foes: crew(), boss: lastLv ? 'emperor' : chiefs[i], biome: land[i % land.length], haz: daily || i % 2 || !G.level || biomeOf(land[i % land.length]).haz === 'any' ? null : biomeOf(land[i % land.length]).haz || null }));
 }
-function mapSvg(seed) {
-  const { pts } = roadShape(seed), c = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z))), p = c.getPoints(50).map(v => `${v.x.toFixed(1)} ${v.z.toFixed(1)}`), [ex, ez] = pts.at(-1);
-  const t = document.createElement('template'); t.innerHTML = `<svg viewBox="-17 -10 34 20" aria-hidden="true"><path d="M${p.join('L')}" fill="none" stroke="#c9b48f" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${pts[0][0]}" cy="${pts[0][1]}" r="1.5" fill="#3a2a1a"/><path d="M${ex - 2} ${ez + 1.5}v-2.200l2-1.800 2 1.800v2.200z" fill="#d8232a"/></svg>`; return t.content.firstChild;
+function mapSvg({ seed, map }) {
+  const { lines, over = [], from, home: [ex, ez] } = sketch(seed, map), n = v => v.toFixed(1), path = (p, c, w) => `<path d="M${p.map(v => `${n(v[0])} ${n(v[1])}`).join('L')}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const t = document.createElement('template'); t.innerHTML = `<svg viewBox="-19 -11.5 38 23" aria-hidden="true">${lines.map(p => path(p, '#c9b48f', 3.4)).join('')}${over.map(p => path(p, '#8d7a58', 4.4) + path(p, '#dcc9a6', 3.2)).join('')}${from.map(([x, z]) => `<circle cx="${n(x)}" cy="${n(z)}" r="1.5" fill="#3a2a1a"/>`).join('')}<path d="M${n(ex - 2)} ${n(ez + 1.5)}v-2.200l2-1.800 2 1.800v2.200z" fill="#d8232a"/></svg>`; return t.content.firstChild;
 }
 const faces = list => el('span', 'faces', ...list.map(k => { const i = picture(face[k]); i.alt = KINDS[k].name; i.title = KINDS[k].name; return i; }));
 function nextRoad() {
   G.stage = 'road'; save(); const o = roadOptions(); if (o.length === 1) return enter(o[0]);
-  choose(`Level ${G.level + 1} of ${levels()}`, o.map(q => { const c = ROADS[q.cond], t = tile(c.name, c.text, () => enter(q), [el('dl', 'facts', ...[['Place', biomeOf(q.biome).name], ...(q.haz ? [['Hazard', HAZARDS[q.haz].text]] : []), ['Waves', waves()], ['Gnomes', q.foes.map(k => KINDS[k].name).join(', ')], ['Boss', KINDS[q.boss].name], ['Reward', c.hard ? 'Trinket' : '35 gold']].map(([a, b]) => el('div', '', el('dt', '', a), el('dd', '', String(b)))))]); t.prepend(mapSvg(q.seed)); return t; }), { cls: 'roads' });
+  choose(`Level ${G.level + 1} of ${levels()}`, o.map(q => { const c = ROADS[q.cond], t = tile(c.name, c.text, () => enter(q), [el('dl', 'facts', ...[['Place', biomeOf(q.biome).name], ...(q.map ? [['Road', NETS[q.map].name]] : []), ...(q.haz ? [['Hazard', HAZARDS[q.haz].text]] : []), ['Waves', waves()], ['Gnomes', q.foes.map(k => KINDS[k].name).join(', ')], ['Boss', KINDS[q.boss].name], ['Reward', c.hard ? 'Trinket' : '35 gold']].map(([a, b]) => el('div', '', el('dt', '', a), el('dd', '', String(b)))))]); t.prepend(mapSvg(q)); return t; }), { cls: 'roads' });
 }
 
 /* ---------- Level ---------- */
 function openRoad(road) {
   const c = ROADS[road.cond], g = G.mode === 'daily' ? gimmickOf(G.day) : null; G.road = road;
-  newSim(road.seed, { half: c.half, pads: c.pads, massK: (c.mass || 1) * (1 + tier() * 0.07), speedK: (c.speed || 1) * 1.1, gim: g?.id, kit: G.kit, biome: road.biome, haz: road.haz }); for (const t of G.trinkets) if (TRINKETS[t].sim) sim.perk[TRINKETS[t].sim] = 1; gfx.mood(g ? g.mood : biomeOf(road.biome).mood);
+  newSim(road.seed, { half: c.half, pads: c.pads, massK: (c.mass || 1) * (1 + tier() * 0.07), speedK: (c.speed || 1) * 1.1, gim: g?.id, kit: G.kit, biome: road.biome, haz: road.haz, map: road.map }); for (const t of G.trinkets) if (TRINKETS[t].sim) sim.perk[TRINKETS[t].sim] = 1; gfx.mood(g ? g.mood : biomeOf(road.biome).mood);
 }
 function enter(road) {
   openRoad(road); G.wave = 0; G.umbrella = false; G.anvil = false; Object.assign(G, { hand: [], disc: [], exh: [] });
@@ -189,24 +191,35 @@ function enter(road) {
   G.draw = shuffle(pile, R('deck')); const front = G.draw.filter(c => has(c, 'Opener')); G.draw = [...G.draw.filter(c => !front.includes(c)), ...front];
   $('hand').replaceChildren(); els.clear(); setScreen('play'); banner(`Level ${(lvl() ? G.lv : G.level) + 1}`); beginPlan();
 }
-const waveAt = w => { if (w >= waves()) return null; if (lvl()) return K.waveOf(lvl(), w); const c = ROADS[G.road.cond], g = G.mode === 'daily' ? gimmickOf(G.day) : null, r = rng(hash(`${G.seed}|wave|${G.level}|${w}`)); return makeWave(tier(), w, waves(), G.road.foes, G.road.boss, r, (c.count || 1) * (g?.count || 1)); };
+const waveAt = w => { if (w >= waves()) return null; if (lvl()) return K.waveOf(lvl(), w); const c = ROADS[G.road.cond], g = G.mode === 'daily' ? gimmickOf(G.day) : null, r = rng(hash(`${G.seed}|wave|${G.level}|${w}`)); return makeWave(tier(), w, waves(), G.road.foes, G.road.boss, r, (c.count || 1) * (g?.count || 1) * (NETS[G.road.map]?.k || 1)); };
 function beginPlan() {
   Object.assign(G, { phase: 'plan', stage: 'plan', leaks: 0, played: 0, spells: 0, towersPlayed: 0, rang: false, twice: false, permit: false, drumK: 0, next: waveAt(G.wave), after: waveAt(G.wave + 1), ducks: [] });
-  G.energy = ENERGY + towers('wheel').length + (owns('fuse') && !G.wave ? 2 : 0); const r = R('duck'); if (sim.opt.gim === 'duck') G.ducks.push({ s: lerp(12, sim.world.len - 8, r()), t: lerp(4, 9, r()) }); if (owns('duckling') && G.wave === waves() - 1) G.ducks.push({ s: sim.world.len * 0.55, t: 9 });
-  draw(HAND + (owns('watch') ? 1 : 0) + towers('sign').reduce((a, t) => a + (t.lv > 1 ? 2 : 1), 0)); foePanel(); show('bStart'); $('bStart').textContent = 'Start wave'; save();
+  sim.bag = null; { const r = R('route'); for (const q of G.next) q.r = sim.route(q.k, r); } G.pt = 0;
+  G.energy = ENERGY + towers('wheel').length + (owns('fuse') && !G.wave ? 2 : 0); const r = R('duck'); if (sim.opt.gim === 'duck') { const p = Math.floor(r() * sim.world.routes.length); G.ducks.push({ p, s: lerp(12, sim.world.routes[p].len - 8, r()), t: lerp(4, 9, r()) }); } if (owns('duckling') && G.wave === waves() - 1) G.ducks.push({ s: sim.world.len * 0.55, t: 9 });
+  draw(HAND + (owns('watch') ? 1 : 0) + towers('sign').reduce((a, t) => a + (t.lv > 1 ? 2 : 1), 0)); foePanel(); signs(); show('bStart'); $('bStart').textContent = 'Start wave'; save();
   if (!store.get('taught2', false)) tip('Place towers and traps. Save energy for spells during the wave.');
+  else if (!store.get('taught4', false) && sim.towers.some(t => t.id in AIMED)) tip('Drag a tower to turn it, also during a wave.');
 }
+// How many gnomes of the coming wave use each road, where roads differ.
+let posts = [];
+function signs() {
+  const W = sim.world, on = G?.phase === 'plan' && W.routes.length > 1; posts = !on ? [] : W.edges.flatMap((e, i) => { if (W.use[i] > 0.99) return []; const l = G.next.filter(q => W.routes[q.r].parts.some(o => o.e === i)), boss = l.find(q => KINDS[q.k].boss), c = e.at(e.len * (e.first ? 0.3 : 0.5)), b = el('b', l.length ? '' : 'none', picture(face[boss?.k || 'gnome']), String(l.length)); return [{ b, c }]; }); $('signs').replaceChildren(...posts.map(p => p.b)); placeSigns();
+}
+function placeSigns() { for (const { b, c } of posts) { const s = gfx.project(c); b.style.transform = `translate(${(s.x * innerWidth).toFixed(1)}px,${((1 - s.y) * innerHeight).toFixed(1)}px) translate(-50%,-50%)`; } }
+
 const towers = id => sim.towers.filter(t => t.id === id);
 function startWave() {
-  if (G.phase !== 'plan') return; cancelDrag(); tip(''); G.phase = 'wave'; show('bStart', false); G.queue = G.next.slice(); G.wt = 0; sim.beginWave(); const boss = G.wave === waves() - 1; const chief = boss && G.road.boss; for (const q of G.next) if (!K.camp.seen.includes(q.k)) K.camp.seen.push(q.k); banner(chief ? KINDS[chief].name : boss ? 'Last wave' : `Wave ${G.wave + 1}`); sfx(chief ? 'boss' : 'wave'); foePanel(); refresh();
+  if (G.phase !== 'plan') return; cancelDrag(); tip(''); G.phase = 'wave'; signs(); show('bStart', false); G.queue = G.next.slice(); G.wt = 0; sim.beginWave(); const boss = G.wave === waves() - 1; const chief = boss && G.road.boss; for (const q of G.next) if (!K.camp.seen.includes(q.k)) K.camp.seen.push(q.k); banner(chief ? KINDS[chief].name : boss ? 'Last wave' : `Wave ${G.wave + 1}`); sfx(chief ? 'boss' : 'wave'); foePanel(); refresh();
   if (!store.get('taught2', false)) { tip('Drag spells onto the gnomes'); store.set('taught2', true); }
 }
 function stepRun(h) {
   if (G.chain && (G.chainT -= h) < 0) { G.chain = 0; show('chain', false); }
-  if (G.phase === 'plan') { if ((G.mark = (G.mark || 0) - h) < 0) { G.mark = 0.9; for (const d of G.ducks) fx.ring(sim.world.at(d.s), 4.4, 0xffd04a, 0.9, 1.2); } return; }
+  if (G.phase === 'plan') { if ((G.mark = (G.mark || 0) - h) < 0) { G.mark = 0.9; for (const d of G.ducks) fx.ring(sim.world.at(d.s, 0, d.p), 4.4, 0xffd04a, 0.9, 1.2); }
+    // Lights run along every route from the burrow to the house.
+    if (sim.world.net) { G.pt += h; for (const e of sim.world.routes) for (const o of [0, 0.5]) { const s = (G.pt * 9 + o * (e.len + 6)) % (e.len + 6); if (s < e.len) { const p = e.at(s); fx.emit({ x: p.x, y: p.y + 0.3, z: p.z, size: 0.17, life: 0.45, color: [3.2, 2.5, 1], a: 0.7, type: 1, add: 1, drag: 0 }); } } } return; }
   if (G.phase === 'wave') {
-    G.wt += h; while (G.queue.length && G.queue[0].t < G.wt) { const q = G.queue.shift(), n = G.spawned = (G.spawned || 0) + 1, sh = ROADS[G.road.cond].shields; sim.enter(q.k, sh && n % sh === 0 ? { shield: true } : null); }
-    for (const d of G.ducks) if (!d.done && G.wt > d.t) { d.done = true; sim.cast(mk('duck'), { s: d.s, lat: 0 }); }
+    G.wt += h; while (G.queue.length && G.queue[0].t < G.wt) { const q = G.queue.shift(), n = G.spawned = (G.spawned || 0) + 1, sh = ROADS[G.road.cond].shields; sim.enter(q.k, sh && n % sh === 0 ? { shield: true } : null, q.r); }
+    for (const d of G.ducks) if (!d.done && G.wt > d.t) { d.done = true; sim.cast(mk('duck'), { s: d.s, lat: 0, p: d.p || 0 }); }
     if (G.wt > 70) for (const g of sim.g) if (!g.sunk) { g.sunk = true; sim.topple(g); if (!g.dead) g.c.setCollisionGroups(0); } // Failsafe: no wave runs forever.
     if (!G.queue.length && !sim.born.length && !sim.g.some(g => g.st !== 3)) { G.phase = 'clear'; G.wt = 1.1; }
   } else if (G.phase === 'clear' && (G.wt -= h) <= 0) endWave();
@@ -255,12 +268,12 @@ function viewCards(title, cards, back, onPick = null, faceOf = null) {
 const slot = () => (G.mode === 'camp' ? 'camprun' : 'run2');
 function save() {
   const ix = c => G.deck.indexOf(c), pile = p => p.map(ix).filter(i => i >= 0), pick = ['mode', 'seed', 'target', 'day', 'kit', 'trinkets', 'gold', 'lives', 'level', 'wave', 'score', 'falls', 'bounces', 'best', 'far', 'hist', 'deck', 'road', 'energy', 'stage', 'removed', 'umbrella', 'anvil', 'lv', 'built', 'cast'];
-  store.set(slot(), { ...Object.fromEntries(pick.map(k => [k, G[k]])), piles: ['draw', 'hand', 'disc', 'exh'].map(k => pile(G[k])), junk: [...G.draw, ...G.hand, ...G.disc].filter(c => c.junk).length, towers: sim.towers.map(t => [t.pad.i, pile(t.cards)]), traps: sim.traps.map(t => [ix(t.card), t.s, t.lat]) });
+  store.set(slot(), { ...Object.fromEntries(pick.map(k => [k, G[k]])), piles: ['draw', 'hand', 'disc', 'exh'].map(k => pile(G[k])), junk: [...G.draw, ...G.hand, ...G.disc].filter(c => c.junk).length, towers: sim.towers.map(t => [t.pad.i, pile(t.cards), +t.aim.toFixed(3)]), traps: sim.traps.map(t => [ix(t.card), t.s, t.lat, t.p]) });
 }
 function restore(s) {
   Object.assign(G, s); if (s.stage === 'plan') {
     openRoad(s.road); ['draw', 'hand', 'disc', 'exh'].forEach((k, i) => { G[k] = s.piles[i].map(n => G.deck[n]); }); for (let i = 0; i < s.junk; i++) G.disc.push({ ...mk('rust'), junk: true });
-    for (const [p, cs] of s.towers) for (const c of cs) sim.addTower(sim.world.pads[p], G.deck[c]); for (const [c, at, lat] of s.traps) if (G.deck[c]) sim.addTrap(G.deck[c], { s: at, lat });
+    for (const [p, cs, yaw] of s.towers) for (const c of cs) sim.addTower(sim.world.pads[p], G.deck[c], yaw); for (const [c, at, lat, p = 0] of s.traps) if (G.deck[c]) sim.addTrap(G.deck[c], { s: at, lat, p });
     const hand = G.hand; G.hand = []; setScreen('play'); const e = s.energy, D = G.draw; G.draw = []; const X = G.disc; G.disc = []; beginPlan(); G.draw = D; G.disc = X; G.energy = e; G.hand = hand; rebuildHand(); save(); return;
   }
   newSim(G.seed, {}); if (s.stage === 'shop') openShop(); else nextRoad();
@@ -282,8 +295,8 @@ const blocked = c => (has(c, 'Unplayable') ? 'Cannot be played' : def(c).type ==
 function play(c, at, bot = false) {
   const d = def(c), pay = cost(c); if (blocked(c)) return false; G.energy -= pay; G.hand.splice(G.hand.indexOf(c), 1); els.get(c)?.remove(); els.delete(c); sfx('play');
   const boost = has(c, 'Combo') && G.played ? 1.5 : 1; let gone = false;
-  if (d.type === 'tower') { if (owns('anvil') && !G.anvil) { G.anvil = true; if (!c.up) { c.up = true; c.tmp = true; } } G.permit = false; G.towersPlayed++; G.built++; sim.addTower(at, c); gone = true; }
-  else if (d.type === 'trap') sim.addTrap(c, at);
+  if (d.type === 'tower') { if (owns('anvil') && !G.anvil) { G.anvil = true; if (!c.up) { c.up = true; c.tmp = true; } } G.permit = false; G.towersPlayed++; G.built++; sim.addTower(at.pad || at, c, at.yaw); gone = true; }
+  else if (d.type === 'trap') { sim.addTrap(c, at); if (c.id === 'wall' && G.phase === 'plan') { for (const q of G.next) q.r = sim.detour(q.r, 0); signs(); } }
   else if (d.type === 'spell') { G.spells++; G.cast++; sim.cast(c, at, boost); if (G.twice) { G.twice = false; let t = 0.55; sim.act.push({ step: h => (t -= h) > 0 || (sim.cast(c, at, boost), false) }); } if (G.kit === 'brawler' && G.spells % 3 === 0) gain(1); if (['tilt', 'hole', 'duck'].includes(c.id) && !bot) slowmo(0.4, 0.5); }
   G.played++; c.used = wkey(); if (G.drumK) sim.drum += G.drumK;
   if (has(c, 'Echo') && !c.copy && c.echoed !== wkey()) { c.echoed = wkey(); const q = { ...mk(c.id, c.up, c.eng.slice()), copy: true }; if (G.hand.length < HANDMAX) { G.hand.push(q); addHand(q); } }
@@ -342,7 +355,7 @@ function hudTick() {
 
 /* ---------- Dragging and aiming ---------- */
 let drag = null; const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), hit = new THREE.Vector3(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-function ground(x, y) { ndc.set(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2); ray.setFromCamera(ndc, gfx.cam); let h = 1.2, n = null; for (let i = 0; i < 3; i++) { plane.constant = -h; if (!ray.ray.intersectPlane(plane, hit)) return null; n = sim.world.near(hit.x, hit.z); h = n.y; } return { ...n, x: hit.x, y: h, z: hit.z }; }
+function ground(x, y) { ndc.set(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2); ray.setFromCamera(ndc, gfx.cam); let h = sim.world.tall ? 5 : 1.2, n = null; for (let i = 0; i < (sim.world.tall ? 6 : 3); i++) { plane.constant = -h; if (!ray.ray.intersectPlane(plane, hit)) return null; n = sim.world.near(hit.x, hit.z, -1, 0, h); h = n.y; } return { ...n, x: hit.x, y: h, z: hit.z }; }
 function grab(ev, c) {
   if (screen_ !== 'play' || G.phase === 'over') return; ev.preventDefault(); unlock(); if (drag?.sel && drag.c === c) { cancelDrag(); return; } cancelDrag();
   const why = blocked(c); if (why) { sfx('deny'); els.get(c).animate([{ translate: '-6px' }, { translate: '6px' }, { translate: '0' }], 160); if (ev.pointerType === 'mouse') flashTip(why); else tip(cardTip(c)); return; }
@@ -352,15 +365,17 @@ function cancelDrag() { if (!drag) return; els.get(drag.c)?.classList.remove('he
 const inHand = y => y > $('hand').getBoundingClientRect().top - 6;
 function aimAt(x, y) {
   const { d, c } = drag; if (!drag.sel && drag.touch) y -= 46; if (inHand(y + (drag.touch && !drag.sel ? 46 : 0))) { drag.at = null; aim.hide(); if (drag.ghost) drag.ghost.visible = false; if (d.type === 'tower') { aim.begin(0xffffff); aim.pads(freePads(c)); } return; }
-  const g = ground(x, y); drag.at = null; const a = d.aim || 'all'; if (d.type !== 'tower' && a === 'all') { drag.at = { s: 0, lat: 0, x: 0, z: 0 }; aim.hide(); return; } if (!g) return; const W = sim.world;
+  const g = ground(x, y); drag.at = null; const a = d.aim || 'all'; if (d.type !== 'tower' && a === 'all') { drag.at = { s: 0, lat: 0, x: 0, z: 0 }; aim.hide(); return; } if (!g) return; const W = sim.world.routes[g.p];
   if (d.type === 'tower') {
     aim.begin(0xffffff); const free = freePads(c); aim.pads(free); let best = null, bd = 3.4; for (const p of free) { const q = Math.hypot(p.x - g.x, p.z - g.z); if (q < bd) { bd = q; best = p; } }
-    if (best) { drag.at = best; aim.arrowAt({ x: best.x + best.fwd.x * PAD_OFF, y: best.y, z: best.z + best.fwd.z * PAD_OFF }, best.yaw + (c.id === 'magnet' ? Math.PI : 0), 1.1); if (!drag.ghost) { drag.ghost = build[c.id]().group; gfx.scene.add(drag.ghost); } drag.ghost.visible = !best.tower; drag.ghost.position.set(best.x, best.y + 0.35, best.z); drag.ghost.rotation.y = best.yaw; } else if (drag.ghost) drag.ghost.visible = false; return;
+    if (best) { const yaw = best.tower ? best.tower.aim : faceOf(best, c.id, g); drag.at = { pad: best, yaw }; if (c.id in AIMED) { aim.beam(best, yaw, BEAM[c.id]); aim.arrowAt({ x: best.x + Math.sin(yaw) * PAD_OFF, y: best.y, z: best.z + Math.cos(yaw) * PAD_OFF }, yaw, 1.1); } else if (REACH[c.id]) aim.circle({ x: best.x, y: best.y, z: best.z }, REACH[c.id]); if (!drag.ghost) { drag.ghost = build[c.id]().group; gfx.scene.add(drag.ghost); } drag.ghost.visible = !best.tower; drag.ghost.position.set(best.x, best.y + 0.35, best.z); drag.ghost.rotation.y = yaw; } else if (drag.ghost) drag.ghost.visible = false; return;
   }
   if (g.d > HALF + 3) { aim.begin(0xff6a5a); aim.circle(g, 1); return; }
-  const s = clamp(g.s, 1, W.len - 1), p = W.at(s), lat = clamp(g.lat, -HALF, HALF), free = d.type !== 'trap' || ['ice', 'tar', 'puddle', 'coals'].includes(c.id) || sim.trapFree(s, c.id); aim.begin(free ? 0xffffff : 0xff6a5a); if (free) drag.at = { s, lat, x: g.x, z: g.z }; const sd = g.lat >= 0 ? 1 : -1, yaw = Math.atan2(-p.r.x * sd, -p.r.z * sd);
-  if (a === 'side') { aim.road(W, s - d.len / 2, s + d.len / 2, HALF); aim.arrowAt(p, yaw, 1.1); } else if (a === 'circle') aim.circle(p, d.len * (G.kit === 'pyro' && /Blast/.test(d.text) ? 1.25 : 1)); else if (a === 'spot') aim.circle(W.at(s, lat), d.len); else if (a === 'wall') aim.road(W, s - 0.4, s + 0.4, HALF + 0.2); else { aim.road(W, s - d.len, s, 1.4); const q = W.at(Math.max(s - d.len * 0.5, 0)); aim.arrowAt(q, Math.atan2(-q.t.x, -q.t.z), 1.1); }
+  const s = clamp(g.s, 1, W.len - 1), p = W.at(s), lat = clamp(g.lat, -HALF, HALF), free = d.type !== 'trap' || ['ice', 'tar', 'puddle', 'coals'].includes(c.id) || sim.trapFree({ s, p: g.p }, c.id); aim.begin(free ? 0xffffff : 0xff6a5a); if (free) drag.at = { s, lat, x: g.x, z: g.z, p: g.p }; const sd = g.lat >= 0 ? 1 : -1, yaw = Math.atan2(-p.r.x * sd, -p.r.z * sd);
+  if (a === 'side') { aim.road(W, s - d.len / 2, s + d.len / 2, HALF); aim.arrowAt(p, yaw, 1.1); } else if (a === 'circle') aim.circle(p, d.len * (G.kit === 'pyro' && /Blast/.test(d.text) ? 1.25 : 1)); else if (a === 'spot') aim.circle(W.at(s, lat), d.len); else if (a === 'wall') aim.road(W, s - 0.4, s + 0.4, HALF + 0.2); else { const u = sim.upstream({ s, p: g.p }, c.id === 'domino' ? 8 : 14), W = sim.world.routes[u.p]; aim.road(W, u.s - d.len, u.s, 1.4); const q = W.at(Math.max(u.s - d.len * 0.5, 0)); aim.arrowAt(q, Math.atan2(-q.t.x, -q.t.z), 1.1); }
 }
+// Which way a new tower faces: the road the pointer is on, if the pad has several in reach.
+function faceOf(p, id, g) { const a = Math.atan2(g.x - p.x, g.z - p.z), off = b => 1 - Math.cos(b - a), l = p.faces; return sim.aimable(p, id, l.length < 2 || Math.hypot(g.x - p.x, g.z - p.z) < 0.7 ? p.yaw : l.slice().sort((x, y) => off(x) - off(y))[0]); }
 const freePads = c => sim.world.pads.filter(p => !p.tower || (p.tower.id === c.id && p.tower.lv < 3 && !['wheel', 'sign', 'metro'].includes(c.id)));
 function playCard() { const { c, at } = drag; if (!at) { cancelDrag(); return false; } cancelDrag(); return play(c, at); }
 addEventListener('pointermove', e => { if (!drag) return; if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 9) { drag.moved = true; if (!drag.sel) els.get(drag.c)?.classList.add('held'); } if (drag.moved || drag.sel) aimAt(e.clientX, e.clientY); });
@@ -369,10 +384,18 @@ addEventListener('pointerup', e => {
   if (!drag.moved) { drag.sel = true; els.get(drag.c)?.classList.add('sel'); if (drag.d.type === 'tower') { aim.begin(0xffffff); aim.pads(freePads(drag.c)); } return; }
   if (inHand(e.clientY) || !drag.at) cancelDrag(); else playCard();
 });
+// Dragging a tower turns it.
+let turning = null;
+addEventListener('pointermove', e => {
+  const T = turning; if (!T) return; if (!T.moved && Math.hypot(e.clientX - T.x, e.clientY - T.y) < 12) return; if (screen_ !== 'play' || !sim.towers.includes(T.t)) return endTurn(); if (!T.moved) { T.moved = true; show('info', false); sfx('card'); }
+  const p = T.t.pad, g = ground(e.clientX, e.clientY); if (!g || Math.hypot(g.x - p.x, g.z - p.z) < 0.6) return; const yaw = T.t.aim = sim.aimable(p, T.t.id, Math.atan2(g.x - p.x, g.z - p.z)); aim.begin(0xffffff); aim.beam(p, yaw, BEAM[T.t.id]); aim.arrowAt({ x: p.x + Math.sin(yaw) * PAD_OFF, y: p.y, z: p.z + Math.cos(yaw) * PAD_OFF }, yaw, 1.1);
+});
+function endTurn() { if (!turning) return; if (turning.moved) { aim.hide(); store.set('taught4', true); sfx('play'); } turning = null; }
+addEventListener('pointerup', endTurn); addEventListener('pointercancel', endTurn);
 addEventListener('pointercancel', cancelDrag); addEventListener('contextmenu', e => { e.preventDefault(); cancelDrag(); });
 $('view').addEventListener('pointerdown', e => {
   unlock(); if (screen_ !== 'play' || drag) return; show('info', false); tip(''); const g = ground(e.clientX, e.clientY); if (!g) return; let b = null, bd = 2; for (const t of sim.towers) { const q = Math.hypot(t.pad.x - g.x, t.pad.z - g.z); if (q < bd) { bd = q; b = t; } } if (!b) return;
-  const s = gfx.project({ x: b.pad.x, y: b.pad.y + 3, z: b.pad.z }), i = $('info'); i.replaceChildren(el('b', '', `${CARDS[b.id].name}, level ${b.lv}`), el('span', '', b.stun > 0 ? 'Jammed' : textOf(mk(b.id, b.lv > 1)).replace(/\*/g, ''))); i.style.left = clamp(s.x * innerWidth, 130, innerWidth - 130) + 'px'; i.style.top = Math.max((1 - s.y) * innerHeight, 150) + 'px'; show('info');
+  const s = gfx.project({ x: b.pad.x, y: b.pad.y + 3, z: b.pad.z }), i = $('info'); i.replaceChildren(el('b', '', `${CARDS[b.id].name}, level ${b.lv}`), el('span', '', b.stun > 0 ? 'Jammed' : textOf(mk(b.id, b.lv > 1)).replace(/\*/g, '')), b.id in AIMED ? el('span', 'hint', 'Drag it to turn it') : ''); if (b.id in AIMED) turning = { t: b, x: e.clientX, y: e.clientY, moved: false }; i.style.left = clamp(s.x * innerWidth, 130, innerWidth - 130) + 'px'; i.style.top = Math.max((1 - s.y) * innerHeight, 150) + 'px'; show('info');
 });
 addEventListener('keydown', e => {
   if (e.key === 'Escape' || e.key === 'p') { if (drag) cancelDrag(); else if (screen_ === 'play') pause(); else if (screen_ === 'pause') resume(); else if (screen_ === 'deck') $('bBack').click(); else if (screen_ === 'level') $('bLevelBack').click(); else if (screen_ === 'build') $('bDone').click(); else if (screen_ === 'guide') $('bGuideBack').click(); }
@@ -386,7 +409,7 @@ function click(id, f) { $(id).addEventListener('click', e => { unlock(); e.curre
 const campSeed = n => K.LEVELS[n].seed, playLevel = (n, saved = null) => { ui.leave(); start('camp', campSeed(n), { lv: n, saved }); const F = rig.fit; Object.assign(rig, { c: F.c.clone(), d: F.d * 1.15, az: F.az + 0.1, pt: F.pt, ft: 0 }); };
 const toMap = n => { G = null; ts = 1; ui.open(n); };
 function menu() {
-  ui.leave(); G = null; ts = 1; gfx.mood('day'); newSim(Math.floor(Math.random() * 1e9), { pads: 14 }); demo.t = 0; setScreen('title'); show('menu'); show('status', false); const run = store.get('run2', null), m = readChallenge(), g = gimmickOf(today());
+  ui.leave(); G = null; ts = 1; gfx.mood('day'); newSim(Math.floor(Math.random() * 1e9), { pads: 14, map: Object.keys(NETS)[Math.floor(Math.random() * Object.keys(NETS).length)] }); demo.t = 0; setScreen('title'); show('menu'); show('status', false); const run = store.get('run2', null), m = readChallenge(), g = gimmickOf(today());
   $('bCamp').textContent = K.camp.top ? `Campaign: level ${Math.min(K.camp.top + 1, K.LEVELS.length)}` : 'Campaign'; $('bCamp').className = m ? '' : 'go'; show('bCont', !!run); if (run) $('bCont').textContent = `Continue run, level ${run.level + 1}`; $('bDaily').textContent = `Daily: ${g.name}`;  show('bBeat', !!m); if (m) { $('bBeat').textContent = `Beat ${fmt(m.target)}`; $('bBeat').onclick = () => { unlock(); start(m.mode, m.seed, m); }; } $('daily').textContent = g.text;
   $('bests').replaceChildren(...[['Best run', fmt(store.get('best2', 0))], ['Best today', fmt(store.get('daily2.' + today(), 0))], ['Wins', store.get('wins', 0)]].filter(x => x[1] && x[1] !== '0').map(([a, v]) => el('div', '', el('dt', '', a), el('dd', '', String(v)))));
 }
@@ -398,7 +421,7 @@ function stepDemo(h) {
   demo.t += h; sim.wt = 0; if ((demo.s -= h) < 0) { demo.s = 0.5; if (sim.g.length < 60) sim.spawn(['gnome', 'gnome', 'gnome', 'runner', 'powder', 'balloon', 'brute', 'shield', 'piper', 'cleat', 'totem', 'iron', 'ember', 'diver', 'icicle', 'pogo', 'wizard', 'janitor'][Math.floor(rand(18))], demo.t < 0.5 ? rand(5, 40) : 0.4); }
   if ((demo.c -= h) < 0) { demo.c = 2.6; const b = crowd(); if (b) sim.cast(mk(['bomb', 'shove', 'twister', 'boulder', 'duck', 'lightning', 'flood'][Math.floor(rand(7))]), b); }
 }
-function crowd(r = 2.5) { let b = null, n = -1; for (const g of sim.g) { if (g.st === 3 || g.s < 2) continue; const k = sim.g.reduce((a, o) => a + (o.st !== 3 && Math.abs(o.s - g.s) < r ? Math.min(o.k.cost || 6, 5) : 0), 0) + g.s * 0.04; if (k > n) { n = k; b = g; } } return b && { s: clamp(b.s + 0.6, 2, sim.world.len - 2), lat: b.lane || 0.3, x: b.x, z: b.z, n }; }
+function crowd(r = 2.5) { let b = null, n = -1; for (const g of sim.g) { if (g.st === 3 || g.s < 2) continue; const k = sim.g.reduce((a, o) => a + (o.st !== 3 && Math.hypot(o.x - g.x, o.z - g.z) < r ? Math.min(o.k.cost || 6, 5) : 0), 0) + (45 + sim.go(g)) * 0.04; if (k > n) { n = k; b = g; } } return b && { s: clamp(b.s + 0.6, 2, sim.world.routes[b.r].len - 2), p: b.r, lat: b.lane || 0.3, x: b.x, z: b.z, n }; }
 
 /* ---------- Autoplayer, used for balance: __gnomefall.bot.on = true ---------- */
 const bot = { t: 0, on: false, skill: 1 };
@@ -413,29 +436,29 @@ function stepBot(h) {
   if (G.phase === 'plan') {
     by('tower').sort((a, b) => K.suits(b.id, G.next) - K.suits(a.id, G.next)); for (const c of ok) if (['battery', 'plan', 'permit', 'over', 'tools'].includes(c.id) && (c.id !== 'plan' || G.energy > 1) && (c.id !== 'over' || sim.towers.length > 2) && (c.id !== 'permit' || by('tower').length)) return play(c, null, true);
     const spells = G.hand.filter(c => def(c).type === 'spell' && baseCost(c) > 0).length, spare = G.energy - Math.min(spells, G.wave || G.level ? 1 : 1);
-    for (const c of by('tower')) if (cost(c) <= Math.max(spare, spells ? 0 : 9) || cost(c) === 0) { const f = freePads(c); f.sort((a, b) => Math.abs(a.s - L * 0.5) - Math.abs(b.s - L * 0.5)); return play(c, f[0], true); }
-    for (const c of by('trap')) if (cost(c) <= Math.max(spare, spells ? 0 : 9)) for (let i = 0; i < 8; i++) { const s = rand(0.35, 0.8) * L; if (sim.trapFree(s, c.id)) return play(c, { s, lat: rand(-1, 1) }, true); }
+    for (const c of by('tower')) if (cost(c) <= Math.max(spare, spells ? 0 : 9) || cost(c) === 0) { const f = freePads(c); f.sort((a, b) => (sim.world.net ? b.traffic - a.traffic || a.i - b.i : Math.abs(a.s - L * 0.5) - Math.abs(b.s - L * 0.5))); return play(c, f[0], true); }
+    for (const c of by('trap')) if (cost(c) <= Math.max(spare, spells ? 0 : 9)) for (let i = 0; i < 8; i++) { const p = Math.floor(rand(sim.world.routes.length)), s = rand(0.35, 0.8) * sim.world.routes[p].len; if (sim.trapFree({ s, p }, c.id)) return play(c, { s, p, lat: rand(-1, 1) }, true); }
     return startWave();
   }
-  const b = crowd(); if (!b) return; const near = sim.g.filter(g => g.st < 3 && Math.abs(g.s - b.s) < 4).map(g => ({ k: g.kind })), sp = by('spell').sort((a, b) => cost(b) * K.suits(b.id, near) - cost(a) * K.suits(a.id, near)).filter(c => K.suits(c.id, near) > 0.35), need = G.queue.length ? 3.2 : 0; if (!sp.length) { const t = ok.find(c => ['battery', 'plan', 'swap', 'drums'].includes(c.id)); if (t) play(t, null, true); return; }
-  if (b.n > need + 1 || b.s > L * 0.72) { const c = sp[0], at = { ...b, s: clamp(b.s + (def(c).aim === 'up' ? 2 : 0.3), 1, L - 1) }; if (c.id === 'match' && !sim.g.some(g => g.tar > 0)) { if (sp[1]) play(sp[1], at, true); return; } play(c, at, true); }
+  const b = crowd(); if (!b) return; const near = sim.g.filter(g => g.st < 3 && Math.hypot(g.x - b.x, g.z - b.z) < 4).map(g => ({ k: g.kind })), sp = by('spell').sort((a, b) => cost(b) * K.suits(b.id, near) - cost(a) * K.suits(a.id, near)).filter(c => K.suits(c.id, near) > 0.35), need = G.queue.length ? 3.2 : 0; if (!sp.length) { const t = ok.find(c => ['battery', 'plan', 'swap', 'drums'].includes(c.id)); if (t) play(t, null, true); return; }
+  const E = sim.world.routes[b.p].len; if (b.n > need + 1 || b.s > E * 0.72) { const c = sp[0], at = { ...b, s: clamp(b.s + (def(c).aim === 'up' ? 2 : 0.3), 1, E - 1) }; if (c.id === 'match' && !sim.g.some(g => g.tar > 0)) { if (sp[1]) play(sp[1], at, true); return; } play(c, at, true); }
 }
 
 /* ---------- Loop ---------- */
 let prev = 0;
 const SPEEDS = [1, 2, 4, 8];
 function advance(real) {
-  const quick = G && (G.phase === 'wave' || G.phase === 'clear') ? speed : 1; slowT -= real * quick; const aiming = drag && (drag.moved || drag.sel), drg = aiming ? 0.14 : 1, want = Math.min(drg, slowT > 0 ? slowTo : 1) * (drg === 1 && slowT <= 0 ? quick : 1); ts = damp(ts, want, want < ts ? (ts > 2 ? 60 : 22) : 6, real);
+  const quick = G && (G.phase === 'wave' || G.phase === 'clear') ? speed : 1; slowT -= real * quick; const aiming = (drag && (drag.moved || drag.sel)) || turning?.moved, drg = aiming ? 0.14 : 1, want = Math.min(drg, slowT > 0 ? slowTo : 1) * (drg === 1 && slowT <= 0 ? quick : 1); ts = damp(ts, want, want < ts ? (ts > 2 ? 60 : 22) : 6, real);
   const run = screen_ !== 'pause' && !(screen_ === 'deck' && G?.phase === 'wave') && !(screen_ === 'over' && sim.g.length > 140), t0 = performance.now(); let dt = run ? real * ts : 0; if (dt > 0) { const n = Math.ceil(dt / 0.0175), h = dt / n; for (let i = 0; i < n; i++) {
     if (i && ts > 1.1 && !bot.on && performance.now() - t0 > 11) { dt = h * i; break; } // Too slow for this speed: run slower instead of dropping frames.
     if (G) { if (screen_ === 'play') stepRun(h); if (bot.on) stepBot(h); } else stepDemo(h); sim.step(h); } fx.update(dt); } sim.draw(dt); return dt;
 }
 function frame(now) {
-  requestAnimationFrame(frame); if (window.__gnomefall.hold) return; const ms = now - prev; prev = now; const real = clamp(ms / 1000, 0.001, 0.05); gfx.watch(ms); let dt = real; if (mapped()) { ui.tick(real); mapCamera(real); fx.update(real); gfx.sat = 1.18; gfx.render(real, ui.map.hole); audio.level = 0.1; tick(); return; } dt = advance(real); moveCamera(dt, real); gfx.sat = damp(gfx.sat, drag && (drag.moved || drag.sel) ? 0.85 : 1.18, 10, real); gfx.render(dt, sim.hole); if (G) { if (G.road) hudTick(); if (screen_ === 'play' && G.phase !== 'plan') repGrab(real, gfx); } if (screen_ === 'over') repDraw(real); audio.level = G && G.phase === 'wave' ? clamp(0.25 + G.level * 0.12 + G.chain / 30) : 0.1; tick();
+  requestAnimationFrame(frame); if (window.__gnomefall.hold) return; const ms = now - prev; prev = now; const real = clamp(ms / 1000, 0.001, 0.05); gfx.watch(ms); let dt = real; if (mapped()) { ui.tick(real); mapCamera(real); fx.update(real); gfx.sat = 1.18; gfx.render(real, ui.map.hole); audio.level = 0.1; tick(); return; } dt = advance(real); moveCamera(dt, real); gfx.sat = damp(gfx.sat, drag && (drag.moved || drag.sel) ? 0.85 : 1.18, 10, real); gfx.render(dt, sim.hole); if (G) { if (G.road) { hudTick(); if (posts.length) placeSigns(); } if (screen_ === 'play' && G.phase !== 'plan') repGrab(real, gfx); } if (screen_ === 'over') repDraw(real); audio.level = G && G.phase === 'wave' ? clamp(0.25 + G.level * 0.12 + G.chain / 30) : 0.1; tick();
 }
 async function boot() {
   try {
-    await new Promise(r => setTimeout(r, 30)); await RAPIER.init(); gfx = new Gfx($('view')); fx = new Fx(gfx); aim = new Aim(gfx); ui = campaignUI({ el, rich, picture, cardEl, setScreen, art, face, gfx, fx, sfx, unlock, click, traitRows, menu, play: playLevel, saved: () => store.get('camprun', null), screen: () => screen_, toMap: () => { sim.show(false); fx.clear(); aim.hide(); }, snapCamera: () => mapCamera(1, true) }); applyGfx(); menu(); show('menu', false); show('status'); Object.assign(rig, { c: new THREE.Vector3(0, 0, 0), d: 60, az: 0.6, pt: 0.4 }); renderArt(); if (document.fonts) document.fonts.load('800 64px "Grenze Gotisch"').catch(() => {});
+    await new Promise(r => setTimeout(r, 30)); await RAPIER.init(); gfx = new Gfx($('view')); fx = new Fx(gfx); aim = new Aim(gfx); ui = campaignUI({ el, rich, picture, cardEl, setScreen, art, face, gfx, fx, sfx, unlock, click, traitRows, menu, play: playLevel, saved: () => store.get('camprun', null), screen: () => screen_, toMap: () => { sim.show(false); fx.clear(); aim.hide(); }, snapCamera: () => mapCamera(1, true), mapSvg }); applyGfx(); menu(); show('menu', false); show('status'); Object.assign(rig, { c: new THREE.Vector3(0, 0, 0), d: 60, az: 0.6, pt: 0.4 }); renderArt(); if (document.fonts) document.fonts.load('800 64px "Grenze Gotisch"').catch(() => {});
     menu(); prev = performance.now(); requestAnimationFrame(frame);
   } catch (e) { console.error(e); $('status').textContent = 'This browser cannot start WebGL 2'; }
 }
@@ -447,5 +470,5 @@ const sorted = p => p.slice().sort((a, b) => def(a).name.localeCompare(def(b).na
 click('bDraw', () => { cancelDrag(); viewCards('Draw pile', sorted(G.draw), 'play'); }); click('bDisc', () => { cancelDrag(); viewCards('Discard pile', sorted(G.disc), 'play'); }); click('bBack', () => setScreen(backTo));
 click('bAgain', () => lvl() ? playLevel(G.lv) : start(G.mode, G.mode === 'random' && !G.target ? Math.floor(Math.random() * 2e9) : G.seed, { target: G.target, day: G.day })); click('bCopy', copyResult); click('bClip', saveClip); click('bMenu', menu);
 if (typeof MediaRecorder !== 'undefined' && HTMLCanvasElement.prototype.captureStream) { if (!framed()) show('bClip'); else window.claude?.use?.('downloads').then(d => { if (d) { setSaver(d); show('bClip'); } }).catch(() => {}); }
-window.__gnomefall = { get G() { return G; }, get sim() { return sim; }, get gfx() { return gfx; }, rig, bot, start, menu, advance, startWave, enter, openShop, play, draw, rebuildHand, mk, get screen() { return screen_; }, get ui() { return ui; }, K, CARDS, KINDS, art, face, toMap, playLevel, frame: r => { if (mapped()) { ui.tick(r); mapCamera(r); fx.update(r); gfx.render(r, ui.map.hole); } }, shareText, saveClip, cast: (id, s, lat = 1, up = false) => { const p = sim.world.at(s, lat); sim.cast(mk(id, up), { s, lat, x: p.x, z: p.z }); }, render: () => { moveCamera(0.016, 0.016); if (G?.road) hudTick(); gfx.render(0.016, sim.hole); } };
+window.__gnomefall = { get G() { return G; }, get sim() { return sim; }, get gfx() { return gfx; }, rig, bot, start, menu, advance, startWave, enter, openShop, play, draw, rebuildHand, mk, get screen() { return screen_; }, get ui() { return ui; }, K, CARDS, KINDS, art, face, toMap, playLevel, frame: r => { if (mapped()) { ui.tick(r); mapCamera(r); fx.update(r); gfx.render(r, ui.map.hole); } }, shareText, saveClip, NETS, aim, get drag() { return drag; }, cast: (id, s, lat = 1, up = false, p = 0) => { const c = sim.world.at(s, lat, p); sim.cast(mk(id, up), { s, lat, x: c.x, z: c.z, p }); }, render: () => { moveCamera(0.016, 0.016); if (G?.road) hudTick(); gfx.render(0.016, sim.hole); } };
 boot();

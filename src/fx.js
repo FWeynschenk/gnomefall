@@ -96,6 +96,8 @@ export class Aim {
   hide() { this.g.visible = false; }
   begin(color) { this.g.visible = true; this.band.visible = this.arrow.visible = this.ring.visible = false; this.dots.forEach(d => { d.visible = false; }); this.g.traverse(o => o.material?.uniforms.c.value.set(color).multiplyScalar(1.5)); }
   road(world, a, b, half = 1.95) { this.band.visible = true; const p = this.band.geometry.attributes.position; for (let i = 0; i <= this.n; i++) { const s = clamp(a + (b - a) * (i / this.n), 0, world.len); for (const k of [0, 1]) { const q = world.at(s, k ? half : -half); p.setXYZ(i * 2 + k, q.x, q.y + 0.07, q.z); } } p.needsUpdate = true; }
+  // Straight band from a pad, for towers that work in one direction.
+  beam(p, yaw, [len, half]) { const x = Math.sin(yaw), z = Math.cos(yaw); this.road({ len, at: (s, l) => ({ x: p.x + x * s - z * l, y: p.y + 0.12, z: p.z + z * s + x * l }) }, 0.9, len, half); }
   arrowAt(p, yaw, s = 1) { this.arrow.visible = true; this.arrow.position.set(p.x, p.y + 0.3, p.z); this.arrow.rotation.y = yaw; this.arrow.scale.setScalar(s); }
   circle(p, r) { this.ring.visible = true; this.ring.position.set(p.x, p.y + 0.1, p.z); this.ring.scale.setScalar(r); }
   pads(list) { list.forEach((p, i) => { const d = this.dots[i]; if (!d) return; d.visible = true; d.position.set(p.x, p.y + 0.35, p.z); }); }
